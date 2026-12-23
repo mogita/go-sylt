@@ -287,6 +287,9 @@ func processFiles(mp3File, lyricsFile, lang string) error {
 	if _, err := os.Stat(mp3File); os.IsNotExist(err) {
 		return fmt.Errorf("MP3 file not found: %s", mp3File)
 	}
+	if err := checkMP3Input(mp3File); err != nil {
+		return err
+	}
 	if _, err := os.Stat(lyricsFile); os.IsNotExist(err) {
 		return fmt.Errorf("lyrics file not found: %s", lyricsFile)
 	}
