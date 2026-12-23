@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -66,46 +65,9 @@ func exportLRC(mp3File, lang string, langGiven bool) (string, error) {
 	return lrc, nil
 }
 
-// readSYLTFrames returns all SYLT frames in the MP3 file and the version of the tag. It uses the tag parser of the write path, because the library behind readSYLT does not decode unsynchronised tags.
-func readSYLTFrames(mp3File string) (sylt [][]byte, version byte, err error) {
-	if err := checkMP3Input(mp3File); err != nil {
-		return nil, 0, err
-	}
-	f, err := os.Open(mp3File)
-	if err != nil {
-		return nil, 0, fmt.Errorf("failed to open MP3 file: %v", err)
-	}
-	defer func() { _ = f.Close() }()
-
-	tag, _, err := parseTag(f)
-	if err != nil {
-		return nil, 0, fmt.Errorf("failed to read ID3 tag: %v", err)
-	}
-
-	for frames := tag.frames; len(frames) > 0; {
-		size := binary.BigEndian.Uint32(frames[4:8])
-		if tag.version == 4 {
-			size, _ = decodeSynchsafe(frames[4:8])
-		}
-		end := id3HeaderSize + int(size)
-		if string(frames[:4]) == "SYLT" {
-			sylt = append(sylt, frames[:end])
-		}
-		frames = frames[end:]
-	}
-	if len(sylt) == 0 {
-		return nil, 0, errors.New("no SYLT frames found in MP3 file")
-	}
-	return sylt, tag.version, nil
-}
-
 // readLines returns the lyric lines of a SYLT frame. See cleanEntries for joined.
 func readLines(frame []byte, version byte) (lines []LyricEntry, lang string, joined bool, err error) {
-	data, err := frameData(frame, version)
-	if err != nil {
-		return nil, "", false, err
-	}
-	entries, lang, err := parseSYLTFrame(data)
+	entries, lang, err := readSYLTFrame(frame, version)
 	if err != nil {
 		return nil, "", false, err
 	}

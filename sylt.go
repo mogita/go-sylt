@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -11,8 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf16"
-
-	id3v2 "github.com/bogem/id3v2/v2"
 )
 
 // SYLT frame byte constants per the ID3v2.4 SYLT spec.
@@ -621,46 +620,81 @@ func readSYLT(mp3File string) error {
 		return fmt.Errorf("MP3 file not found: %s", mp3File)
 	}
 
-	// Open MP3 file
-	// The library stops at the first frame it cannot parse, so it must skip all frames other than SYLT.
-	tag, err := id3v2.Open(mp3File, id3v2.Options{Parse: true, ParseFrames: []string{"SYLT"}})
+	frames, version, err := readSYLTFrames(mp3File)
 	if err != nil {
-		return fmt.Errorf("failed to open MP3 file: %v", err)
-	}
-	defer func() {
-		if closeErr := tag.Close(); closeErr != nil {
-			fmt.Fprintf(os.Stderr, "Warning: failed to close MP3 file: %v\n", closeErr)
-		}
-	}()
-
-	// Get all SYLT frames
-	syltFrames := tag.GetFrames("SYLT")
-	if len(syltFrames) == 0 {
-		return fmt.Errorf("no SYLT frames found in MP3 file")
+		return err
 	}
 
 	// Process each SYLT frame
 	shown := 0
-	for i, frame := range syltFrames {
-		if unknownFrame, ok := frame.(id3v2.UnknownFrame); ok {
-			entries, lang, err := parseSYLTFrame(unknownFrame.Body)
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "Warning: skipped SYLT frame %d: %v\n", i+1, err)
-				continue
-			}
-
-			if shown > 0 {
-				fmt.Println() // Add blank line between multiple frames
-			}
-			displaySYLT(entries, lang)
-			shown++
+	for i, frame := range frames {
+		entries, lang, err := readSYLTFrame(frame, version)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Warning: skipped SYLT frame %d: %v\n", i+1, err)
+			continue
 		}
+
+		if shown > 0 {
+			fmt.Println() // Add blank line between multiple frames
+		}
+		displaySYLT(entries, lang)
+		shown++
 	}
 	if shown == 0 {
 		return fmt.Errorf("no SYLT frame in the MP3 file can be read")
 	}
 
 	return nil
+}
+
+// readSYLTFrames returns all SYLT frames in the MP3 file and the version of the tag. It reads a damaged tag as far as possible.
+func readSYLTFrames(mp3File string) (sylt [][]byte, version byte, err error) {
+	if err := checkMP3Input(mp3File); err != nil {
+		return nil, 0, err
+	}
+	f, err := os.Open(mp3File)
+	if err != nil {
+		return nil, 0, fmt.Errorf("failed to open MP3 file: %v", err)
+	}
+	defer func() { _ = f.Close() }()
+
+	tag, _, damage := parseTag(f)
+	for frames := tag.frames; len(frames) > 0; {
+		size := binary.BigEndian.Uint32(frames[4:8])
+		if tag.version == 4 {
+			size, _ = decodeSynchsafe(frames[4:8])
+		}
+		end := id3HeaderSize + int(size)
+		if string(frames[:4]) == "SYLT" {
+			sylt = append(sylt, frames[:end])
+		}
+		frames = frames[end:]
+	}
+	if len(sylt) == 0 && damage != nil {
+		return nil, 0, fmt.Errorf("failed to read ID3 tag: %v", damage)
+	}
+	if len(sylt) == 0 {
+		return nil, 0, errors.New("no SYLT frames found in MP3 file")
+	}
+	if damage != nil {
+		fmt.Fprintf(os.Stderr, "Warning: the ID3 tag is damaged, so lyrics can be missing: %v\n", damage)
+	}
+	return sylt, tag.version, nil
+}
+
+// readSYLTFrame returns the entries and the language of a frame from readSYLTFrames.
+func readSYLTFrame(frame []byte, version byte) (entries []LyricEntry, lang string, err error) {
+	data, err := frameData(frame, version)
+	if err == nil {
+		entries, lang, err = parseSYLTFrame(data)
+	}
+	if err != nil {
+		// The format flags can be wrong. The checks in parseSYLTFrame make it unlikely that other data passes as lyrics.
+		if rawEntries, rawLang, rawErr := parseSYLTFrame(frame[id3HeaderSize:]); rawErr == nil {
+			return rawEntries, rawLang, nil
+		}
+	}
+	return entries, lang, err
 }
 
 // displaySYLT displays SYLT content in a readable format

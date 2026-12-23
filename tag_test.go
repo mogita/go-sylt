@@ -225,6 +225,78 @@ func TestReadSYLT_UnreadableFrames(t *testing.T) {
 	}
 }
 
+func TestReadSYLT_RareTags(t *testing.T) {
+	const (
+		title     = "TIT2\x00\x00\x00\x06\x00\x00\x03Title"
+		pad       = "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+		lyrics    = "[00:01.000] Hello\n"
+		twoLyrics = "[00:00.255] One\n[00:01.000] Two\n"
+
+		unsyncV23 = "SYLT\x00\x00\x00\x1c\x00\x00" + "\x01eng\x02\x01\xff\x00\xfe\x00\x00" + "\xff\x00\xfeH\x00e\x00l\x00l\x00o\x00\x00\x00" + "\x00\x00\x03\xe8"
+		unsync    = "\x03eng\x02\x01\x00" + "One\x00\x00\x00\x00\xff\x00" + "Two\x00\x00\x00\x03\xe8"
+		unsyncV24 = "SYLT\x00\x00\x00\x18\x00\x02" + unsync
+		unsyncDLI = "SYLT\x00\x00\x00\x1c\x00\x03" + "\x00\x00\x00\x17" + unsync
+		grouped   = "SYLT\x00\x00\x00\x12\x00\x40" + "\x80" + "\x03eng\x02\x01\x00" + "Hello\x00\x00\x00\x03\xe8"
+	)
+	// 200 bytes, with the plain size 0xc8 that some iTunes versions write.
+	plainSize := "SYLT\x00\x00\x00\xc8\x00\x00" + "\x03eng\x02\x01\x00" + strings.Repeat("a", 188) + "\x00\x00\x00\x03\xe8"
+	wrongFlags := strings.Replace(testSYLTFrame, "\x11\x00\x00", "\x11\x00\x40", 1)
+	cut := func(mp3 string, n int) string { return mp3[:len(mp3)-n] }
+
+	tests := []struct {
+		name    string
+		mp3     string
+		want    string
+		damaged bool
+	}{
+		{"v2.3 unsynchronised", makeTag(3, tagFlagUnsync, title+unsyncV23+pad), lyrics, false},
+		{"v2.4 unsynchronised", makeTag(4, tagFlagUnsync, title+unsyncV24+pad), twoLyrics, false},
+		{"v2.4 unsynchronised with data length", makeTag(4, tagFlagUnsync, title+unsyncDLI+pad), twoLyrics, false},
+		{"v2.4 plain sizes", makeTag(4, 0, plainSize+title+pad), "[00:01.000] " + strings.Repeat("a", 188) + "\n", false},
+		{"v2.3 extended header", makeTag(3, tagFlagExtended, "\x00\x00\x00\x06\x00\x00\x00\x00\x00\x00"+testSYLTFrameV23+pad), lyrics, false},
+		{"v2.4 extended header", makeTag(4, tagFlagExtended, "\x00\x00\x00\x06\x01\x00"+testSYLTFrame+pad), lyrics, false},
+		{"empty frame", makeTag(4, 0, "TXXX\x00\x00\x00\x00\x00\x00"+testSYLTFrame+pad), lyrics, false},
+		{"group byte", makeTag(4, 0, grouped+pad), lyrics, false},
+		{"group flag without the byte", makeTag(4, 0, wrongFlags+pad), lyrics, false},
+		{"v2.3 padding shorter than a frame header", makeTag(3, 0, testSYLTFrameV23+"\x00\x00\x00"), lyrics, false},
+
+		{"unknown tag flag", makeTag(4, 0x08, testSYLTFrame+pad), lyrics, true},
+		{"invalid data after the lyrics", makeTag(4, 0, testSYLTFrame+"?!ab\x00\x00\x00\x05\x00\x00hello"+pad), lyrics, true},
+		{"frame after the lyrics is too long", makeTag(4, 0, testSYLTFrame+"TPE1\x00\x00\x7f\x7f\x00\x00abc"+pad), lyrics, true},
+		{"frame before the lyrics has an invalid id", makeTag(4, 0, "tit2"+title[4:]+testSYLTFrame+title), lyrics, true},
+		{"cut off after the lyrics", cut(makeTag(4, 0, testSYLTFrame+title), 3), lyrics, true},
+		{"cut off in the lyrics", cut(makeTag(4, 0, "SYLT\x00\x00\x00\x1b\x00\x00"+"\x03eng\x02\x01\x00"+"Hello\x00\x00\x00\x03\xe8"+"Missing\x00\x00\x00"), 1), lyrics, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mp3 := tt.mp3
+			if !strings.HasPrefix(tt.name, "cut off") {
+				mp3 += testAudio
+			}
+			mp3Path, lrcPath := writeTestInput(t, mp3)
+			for _, mode := range []struct {
+				args []string
+				want string
+			}{
+				{[]string{mp3Path}, "Language: eng\n" + tt.want},
+				{[]string{"--export", mp3Path}, strings.ReplaceAll(tt.want, "] ", "]")},
+			} {
+				stdout, stderr, code := runCLI(t, mode.args...)
+				if stdout != mode.want || code != 0 {
+					t.Errorf("%q: stdout = %q, exit code = %d, want %q and 0 (stderr: %q)", mode.args, stdout, code, mode.want, stderr)
+				}
+				if got := strings.HasPrefix(stderr, "Warning: the ID3 tag is damaged"); got != tt.damaged || !tt.damaged && stderr != "" {
+					t.Errorf("%q: stderr = %q, want a warning: %v", mode.args, stderr, tt.damaged)
+				}
+			}
+			// Writing must not start from a damaged tag.
+			if err := processFiles(mp3Path, lrcPath, options{lang: "eng"}); (err != nil) != tt.damaged {
+				t.Errorf("processFiles: error = %v, want an error: %v", err, tt.damaged)
+			}
+		})
+	}
+}
+
 func TestReadSYLT_AfterMalformedFrame(t *testing.T) {
 	for _, frame := range []string{
 		"COMM\x00\x00\x00\x04\x00\x00\x03eng",
@@ -384,6 +456,7 @@ func FuzzParseTag(f *testing.F) {
 	f.Fuzz(func(t *testing.T, data []byte) {
 		tag, audio, err := parseTag(bytes.NewReader(data))
 		if err != nil {
+			tag.removeLyrics("SYLT", "eng") // panics if the frames of a damaged tag are not whole
 			return
 		}
 		newTag, err := tag.withSYLT([]byte("payload"))

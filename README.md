@@ -178,7 +178,7 @@ If you need to write a SYLT frame in another encoding, please open an issue desc
 
 ## Credits
 
-- [github.com/bogem/id3v2/v2](https://github.com/bogem/id3v2) - ID3v2 tag manipulation
+- [github.com/bogem/id3v2/v2](https://github.com/bogem/id3v2) - checks the written tags in the tests
 - Package repository hosting is graciously provided by [Cloudsmith](https://cloudsmith.com)
 
 

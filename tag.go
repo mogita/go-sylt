@@ -33,7 +33,7 @@ type id3Tag struct {
 	frames  []byte // all frames in their original order, ready to be written
 }
 
-// parseTag reads the ID3v2 tag at the start of r. The returned audio reader continues with the first byte after the tag. Without a tag it returns an empty ID3v2.4 tag. It never seeks, so r can be a pipe.
+// parseTag reads the ID3v2 tag at the start of r. The returned audio reader continues with the first byte after the tag. Without a tag it returns an empty ID3v2.4 tag. It never seeks, so r can be a pipe. If the tag is damaged, it returns an error and also the frames that can still be read. They are only good for reading, because a new tag must not lose anything.
 func parseTag(r io.Reader) (tag id3Tag, audio io.Reader, err error) {
 	src := bufio.NewReader(r)
 	header, err := src.Peek(id3HeaderSize)
@@ -56,8 +56,9 @@ func parseTag(r io.Reader) (tag id3Tag, audio io.Reader, err error) {
 	default:
 		return id3Tag{}, nil, fmt.Errorf("unsupported version of ID3 tag: 2.%d (supported: 2.3, 2.4)", version)
 	}
+	var damage error
 	if flags&^knownFlags != 0 {
-		return id3Tag{}, nil, fmt.Errorf("unknown ID3 tag flags: 0x%02x", flags)
+		damage = fmt.Errorf("unknown ID3 tag flags: 0x%02x", flags)
 	}
 	size, ok := decodeSynchsafe(header[6:])
 	if !ok {
@@ -69,8 +70,10 @@ func parseTag(r io.Reader) (tag id3Tag, audio io.Reader, err error) {
 
 	// The buffer grows as data arrives, so a bogus size cannot cause a huge allocation.
 	var buf bytes.Buffer
-	if _, err := io.CopyN(&buf, src, int64(size)); err == io.EOF {
-		return id3Tag{}, nil, fmt.Errorf("ID3 tag is truncated: expected %d bytes, got %d", size, buf.Len())
+	_, err = io.CopyN(&buf, src, int64(size))
+	truncated := err == io.EOF
+	if truncated {
+		damage = fmt.Errorf("ID3 tag is truncated: expected %d bytes, got %d", size, buf.Len())
 	} else if err != nil {
 		return id3Tag{}, nil, err
 	}
@@ -97,11 +100,11 @@ func parseTag(r io.Reader) (tag id3Tag, audio io.Reader, err error) {
 			return id3Tag{}, nil, err
 		}
 	}
-	frames, err := normalizeFrames(body, version, unsync)
-	if err != nil {
-		return id3Tag{}, nil, err
+	frames, err := normalizeFrames(body, version, unsync, truncated)
+	if damage == nil {
+		damage = err
 	}
-	return id3Tag{version: version, flags: flags & tagFlagExperimental, frames: frames}, src, nil
+	return id3Tag{version: version, flags: flags & tagFlagExperimental, frames: frames}, src, damage
 }
 
 // withSYLT returns the complete new tag: header, existing frames, a SYLT frame with the given payload, and padding.
@@ -190,10 +193,9 @@ func skipExtendedHeader(body []byte, version byte) ([]byte, error) {
 	return body[size:], nil
 }
 
-// normalizeFrames copies all frames of a tag body without empty frames and the padding. For ID3v2.4 it also decodes unsynchronised frames and makes all sizes synchsafe. Stray data after the padding is dropped. It fails if any other part of body is not a frame.
-func normalizeFrames(body []byte, version byte, unsync bool) ([]byte, error) {
+// normalizeFrames copies all frames of a tag body without empty frames and the padding. For ID3v2.4 it also decodes unsynchronised frames and makes all sizes synchsafe. Stray data after the padding is dropped. If any other part of body is not a frame, it returns an error and the frames before that part.
+func normalizeFrames(body []byte, version byte, unsync, truncated bool) (frames []byte, err error) {
 	paddingStart := len(bytes.TrimRight(body, "\x00"))
-	var frames []byte
 	for pos := 0; pos < paddingStart; {
 		// Some readers, such as ffmpeg, still find a whole frame behind the padding, so that is not stray data.
 		if bytes.HasPrefix(body[pos:], blankHeader) && !plausibleFrame(bytes.TrimLeft(body[pos:], "\x00")) {
@@ -201,12 +203,17 @@ func normalizeFrames(body []byte, version byte, unsync bool) ([]byte, error) {
 		}
 		size, ok := frameSize(body, pos, paddingStart, version)
 		if !ok {
-			return nil, fmt.Errorf("invalid ID3 frame at or after byte %d of the tag", pos)
+			if err == nil {
+				err = fmt.Errorf("invalid ID3 frame at or after byte %d of the tag", pos)
+			}
+			if size, ok = looseFrameSize(body[pos:], version, truncated); !ok {
+				break
+			}
 		}
 		header := body[pos : pos+id3HeaderSize]
 		pos += id3HeaderSize + size
 		if size == 0 {
-			// The spec forbids empty frames, and the library behind readSYLT stops at the first one.
+			// The spec forbids empty frames, and some readers stop at the first one.
 			continue
 		}
 		data := body[pos-size : pos]
@@ -218,7 +225,7 @@ func normalizeFrames(body []byte, version byte, unsync bool) ([]byte, error) {
 		}
 		frames = appendFrame(frames, version, header[:4], status, format, data)
 	}
-	return frames, nil
+	return frames, err
 }
 
 // frameSize returns the data size of the frame at pos. Some iTunes versions write plain sizes into ID3v2.4 tags. These are used only if the synchsafe reading does not end at another frame or at the padding.
@@ -244,6 +251,23 @@ func frameSize(body []byte, pos, paddingStart int, version byte) (int, bool) {
 		}
 	}
 	return 0, false
+}
+
+// looseFrameSize returns the data size of the frame at the start of b, no matter what follows it. In a truncated tag, the frame can end early.
+func looseFrameSize(b []byte, version byte, truncated bool) (int, bool) {
+	if len(b) < id3HeaderSize {
+		return 0, false
+	}
+	size, ok := decodeSynchsafe(b[4:8])
+	if version == 3 || !ok {
+		size = binary.BigEndian.Uint32(b[4:8])
+	}
+	room := len(b) - id3HeaderSize
+	if uint64(size) > uint64(room) {
+		return room, truncated && validFrameID(b)
+	}
+	// Another frame at the right place makes up for a damaged id.
+	return int(size), validFrameID(b) || plausibleFrame(b[id3HeaderSize+int(size):])
 }
 
 // plausibleFrame reports whether b starts with a frame header whose size, in its smallest reading, fits into b.
