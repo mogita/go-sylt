@@ -15,15 +15,16 @@ import (
 func writeOutput(path string, tag []byte, audio io.Reader, src io.Closer) (err error) {
 	// A rename would silently replace a read-only file, so an existing file must be writable.
 	mode := fs.FileMode(0666)
+	var replaced fs.FileInfo
 	existing, err := os.OpenFile(path, os.O_RDWR, 0)
 	exists := err == nil
 	if exists {
-		info, err := existing.Stat()
+		replaced, err = existing.Stat()
 		_ = existing.Close()
 		if err != nil {
 			return err
 		}
-		mode = info.Mode()
+		mode = replaced.Mode()
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
@@ -41,6 +42,7 @@ func writeOutput(path string, tag []byte, audio io.Reader, src io.Closer) (err e
 	}()
 
 	if exists {
+		copyOwner(tmp, replaced)
 		// This restores the bits that the umask removed. It fails only on file systems without permissions, where the mode does not matter.
 		_ = tmp.Chmod(mode)
 	}

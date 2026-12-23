@@ -213,6 +213,47 @@ func TestOutputPath_PipeInput(t *testing.T) {
 	checkContent(t, filepath.Join(dir, "new.mp3"), want)
 }
 
+func TestInPlace_LooksLikeMP3(t *testing.T) {
+	tests := []struct {
+		name    string
+		file    string
+		content string
+		want    bool
+	}{
+		{"extension", "song.MP3", "\x00\x00\x00", true},
+		{"ID3 tag", "song", makeTag(4, 0, ""), true},
+		{"MPEG 1 frame", "song.bin", "\xff\xfb\x90\x00", true},
+		{"MPEG 2 frame", "song.bin", "\xff\xf3\x90\x00", true},
+		{"MPEG 2.5 frame", "song.bin", "\xff\xe3\x90\x00", true},
+		{"AIFF", "song.aiff", "FORM\x00\x00\x00\x04AIFF", false},
+		{"WMA", "song.wma", "\x30\x26\xb2\x75\x8e\x66", false},
+		{"AAC", "song.aac", "\xff\xf1\x50\x80", false},
+		{"JPEG", "cover.jpg", "\xff\xd8\xff\xe0", false},
+		{"UTF-16 text", "song.txt", "\xff\xfea\x00", false},
+		{"reserved version", "song.bin", "\xff\xeb\x90\x00", false},
+		{"too short", "song.bin", "\xff", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, lrcPath := writeTestInput(t, testAudio)
+			path := filepath.Join(t.TempDir(), tt.file)
+			writeTestFile(t, path, tt.content)
+
+			err := processFiles(path, lrcPath, options{lang: "eng", inPlace: true})
+			if tt.want {
+				if err != nil {
+					t.Errorf("error = %v, want none", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "does not look like an MP3 file") {
+				t.Errorf("error = %v, want it to contain %q", err, "does not look like an MP3 file")
+			}
+			checkContent(t, path, tt.content)
+		})
+	}
+}
+
 func TestInPlace_Symlink(t *testing.T) {
 	mp3Path, lrcPath := writeTestInput(t, testAudio)
 	want := outputPathResult(t, mp3Path, lrcPath)
