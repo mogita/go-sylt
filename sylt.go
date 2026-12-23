@@ -297,8 +297,13 @@ func processFiles(mp3File, lyricsFile, lang string) error {
 		return fmt.Errorf("failed to read lyrics file: %v", err)
 	}
 
+	text, err := decodeLyrics(content)
+	if err != nil {
+		return fmt.Errorf("failed to decode lyrics file %s: %v", lyricsFile, err)
+	}
+
 	// Parse lyrics
-	entries, err := parseLyrics(string(content), lyricsFile)
+	entries, err := parseLyrics(text, lyricsFile)
 	if err != nil {
 		return fmt.Errorf("failed to parse lyrics: %v", err)
 	}
