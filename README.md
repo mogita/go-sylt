@@ -80,13 +80,13 @@ Lyrics files must be UTF-8, or UTF-16 with a BOM.
 
 When writing SYLT frames, `go-sylt` always uses:
 
-- **Text encoding:** UTF-8 (ID3v2 encoding byte `0x03`)
+- **Text encoding:** UTF-16 with BOM (ID3v2 encoding byte `0x01`) in ID3v2.3 tags, UTF-8 (`0x03`) in ID3v2.4 tags
 - **Timestamp format:** absolute milliseconds (`0x02`)
 - **Content type:** lyrics (`0x01`)
 
-This matches the format used by most modern players and avoids surrogate-pair pitfalls that affect UTF-16 handling. When reading SYLT frames, all four ID3v2 text encodings are supported (ISO-8859-1, UTF-16 with BOM, UTF-16 big-endian, UTF-8) so files written by other tools are readable.
+ID3v2.3 does not define UTF-8. The tag version of the input file never changes, and a file without a tag gets an ID3v2.4 tag. When reading SYLT frames, all four ID3v2 text encodings are supported (ISO-8859-1, UTF-16 with BOM, UTF-16 big-endian, UTF-8) so files written by other tools are readable.
 
-If you need to write a non-UTF-8 SYLT frame, please open an issue describing your use case.
+If you need to write a SYLT frame in another encoding, please open an issue describing your use case.
 
 ## Credits
 
