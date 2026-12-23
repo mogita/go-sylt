@@ -83,57 +83,74 @@ func parseLyrics(content string, filename string) ([]LyricEntry, error) {
 }
 
 // parseLRC parses LRC format. Lines may contain one or more leading
-// [mm:ss.xx] or [mm:ss.xxx] timestamps; each timestamp produces an entry
-// pointing at the same text.
+// timestamps such as [mm:ss], [mm:ss.xx] or [mm:ss:xx]; each timestamp
+// produces an entry pointing at the same text. Word marks such as
+// [mm:ss.xx] or <mm:ss.xx> are removed from the text. The [offset:ms] tag is
+// applied, and lines that cannot be parsed are reported on stderr.
 func parseLRC(content string) ([]LyricEntry, error) {
+	const timestamp = `(\d+):(\d{1,2})(?:[.:](\d{1,3}))?`
+	leadingRegex := regexp.MustCompile(`^\[` + timestamp + `\]`)
+	// Square brackets without a fraction, as in "at [12:30]", are lyric text.
+	marksRegex := regexp.MustCompile(`\s*(?:(?:\[\d+:\d{1,2}[.:]\d{1,3}\]|<` + timestamp + `>)\s*)+`)
+	offsetRegex := regexp.MustCompile(`(?i)\[\s*offset\s*:([^\]]*)\]`)
+	// Tag values may contain one level of brackets, as in [ti:Song [Live]].
+	metadataRegex := regexp.MustCompile(`^(?:\[\s*[A-Za-z#]\w*\s*:(?:[^\[\]]|\[[^\[\]]*\])*\]\s*)+$`)
+
+	lines := regexp.MustCompile(`\r\n?|\n`).Split(strings.TrimPrefix(content, "\ufeff"), -1)
+
+	// The offset applies to the whole file, so it must be known before any timestamp is converted.
+	var offset int64
+	for i, line := range lines {
+		m := offsetRegex.FindStringSubmatch(line)
+		if m == nil || strings.TrimSpace(m[1]) == "" || !metadataRegex.MatchString(strings.TrimSpace(line)) {
+			continue
+		}
+		value, err := strconv.ParseInt(strings.ReplaceAll(m[1], " ", ""), 10, 32)
+		if err != nil {
+			warnLRCLine(i + 1)
+			continue
+		}
+		offset = value
+	}
+
 	var entries []LyricEntry
-	tsRegex := regexp.MustCompile(`\[(\d{2}):(\d{2})\.(\d{2,3})\]`)
-
-	for _, line := range strings.Split(content, "\n") {
+	for i, line := range lines {
 		line = strings.TrimSpace(line)
-		if line == "" {
+		if line == "" || metadataRegex.MatchString(line) {
 			continue
 		}
 
-		matches := tsRegex.FindAllStringSubmatchIndex(line, -1)
-		if len(matches) == 0 {
-			continue
-		}
-
-		// Verify all matches form a contiguous prefix at the start of the line.
-		prefixEnd := 0
-		valid := true
-		for _, m := range matches {
-			if m[0] != prefixEnd {
-				valid = false
+		var starts []uint32
+		valid, hasFraction := true, false
+		for {
+			m := leadingRegex.FindStringSubmatch(line)
+			// After a timestamp with a fraction, one without it is lyric text, as in "[00:12.00][3:16] John".
+			if m == nil || hasFraction && m[3] == "" {
 				break
 			}
-			prefixEnd = m[1]
-		}
-		if !valid {
-			continue
-		}
-
-		text := strings.TrimSpace(line[prefixEnd:])
-		if text == "" {
-			continue
+			hasFraction = hasFraction || m[3] != ""
+			ms, ok := lrcMilliseconds(m[1], m[2], m[3], offset)
+			valid = valid && ok
+			starts = append(starts, ms)
+			line = strings.TrimSpace(line[len(m[0]):])
 		}
 
-		for _, m := range matches {
-			minutes, _ := strconv.Atoi(line[m[2]:m[3]])
-			seconds, _ := strconv.Atoi(line[m[4]:m[5]])
-			fracStr := line[m[6]:m[7]]
-
-			var milliseconds int
-			if len(fracStr) == 2 {
-				milliseconds, _ = strconv.Atoi(fracStr)
-				milliseconds *= 10
-			} else {
-				milliseconds, _ = strconv.Atoi(fracStr)
+		text := strings.TrimSpace(marksRegex.ReplaceAllStringFunc(line, func(marks string) string {
+			if strings.ContainsAny(marks, " \t") {
+				return " "
 			}
+			return ""
+		}))
+		if len(starts) > 0 && text == "" {
+			continue
+		}
+		if len(starts) == 0 || !valid {
+			warnLRCLine(i + 1)
+			continue
+		}
 
-			totalMs := uint32((minutes*60+seconds)*1000 + milliseconds)
-			entries = append(entries, LyricEntry{Text: text, Ms: totalMs})
+		for _, ms := range starts {
+			entries = append(entries, LyricEntry{Text: text, Ms: ms})
 		}
 	}
 
@@ -141,6 +158,28 @@ func parseLRC(content string) ([]LyricEntry, error) {
 		return nil, fmt.Errorf("no valid LRC entries found")
 	}
 	return entries, nil
+}
+
+// lrcMilliseconds converts the digits of an LRC timestamp to milliseconds.
+// A positive offset makes lyrics appear sooner. The result is clamped at 0;
+// ok is false if it does not fit in a uint32.
+func lrcMilliseconds(minutes, seconds, fraction string, offset int64) (ms uint32, ok bool) {
+	m, err := strconv.ParseInt(minutes, 10, 32)
+	if err != nil {
+		return 0, false
+	}
+	s, _ := strconv.ParseInt(seconds, 10, 64)
+	f, _ := strconv.ParseInt((fraction + "000")[:3], 10, 64)
+
+	total := max((m*60+s)*1000+f-offset, 0)
+	if total > 1<<32-1 {
+		return 0, false
+	}
+	return uint32(total), true
+}
+
+func warnLRCLine(number int) {
+	fmt.Fprintf(os.Stderr, "Warning: failed to parse LRC line %d\n", number)
 }
 
 // parseSRT parses SRT subtitle format

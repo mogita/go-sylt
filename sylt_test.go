@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 )
@@ -116,6 +118,121 @@ func TestParseLRC(t *testing.T) {
 			},
 			wantErr: false,
 		},
+		{
+			name:    "UTF-8 BOM",
+			content: "\ufeff[00:01.00]First\n[00:02.00]Second",
+			want:    []LyricEntry{{Text: "First", Ms: 1000}, {Text: "Second", Ms: 2000}},
+		},
+		{
+			name:    "CR and CRLF line endings",
+			content: "[00:01.00]A\r[00:02.00]B\r\n[00:03.00]C",
+			want:    []LyricEntry{{Text: "A", Ms: 1000}, {Text: "B", Ms: 2000}, {Text: "C", Ms: 3000}},
+		},
+		{
+			name:    "no fraction",
+			content: `[00:01]Text`,
+			want:    []LyricEntry{{Text: "Text", Ms: 1000}},
+		},
+		{
+			name:    "one minute digit",
+			content: `[0:02.00]Text`,
+			want:    []LyricEntry{{Text: "Text", Ms: 2000}},
+		},
+		{
+			name:    "one second digit",
+			content: `[1:2]Text`,
+			want:    []LyricEntry{{Text: "Text", Ms: 62000}},
+		},
+		{
+			name:    "three minute digits",
+			content: `[100:06.00]Text`,
+			want:    []LyricEntry{{Text: "Text", Ms: 6006000}},
+		},
+		{
+			name:    "one fraction digit",
+			content: `[00:04.5]Text`,
+			want:    []LyricEntry{{Text: "Text", Ms: 4500}},
+		},
+		{
+			name:    "colon before the fraction",
+			content: `[00:05:50]Text`,
+			want:    []LyricEntry{{Text: "Text", Ms: 5500}},
+		},
+		{
+			name:    "repeated timestamps separated by whitespace",
+			content: "[00:03.00] [00:09.00]\t[00:12.00] Text",
+			want:    []LyricEntry{{Text: "Text", Ms: 3000}, {Text: "Text", Ms: 9000}, {Text: "Text", Ms: 12000}},
+		},
+		{
+			name:    "inline square bracket marks",
+			content: `[00:03.00]A [00:03.50]B`,
+			want:    []LyricEntry{{Text: "A B", Ms: 3000}},
+		},
+		{
+			name:    "inline angle bracket marks",
+			content: `[00:01.00]<00:01.00>Hel <00:01.50>lo`,
+			want:    []LyricEntry{{Text: "Hel lo", Ms: 1000}},
+		},
+		{
+			name:    "marks with whitespace on both sides",
+			content: `[00:01.00] <00:01.00> When <00:01.50> the <00:02.00> <00:02.50> truth <00:03>`,
+			want:    []LyricEntry{{Text: "When the truth", Ms: 1000}},
+		},
+		{
+			name:    "marks between syllables",
+			content: `[00:01.00]Hel<00:01.50>lo  world`,
+			want:    []LyricEntry{{Text: "Hello  world", Ms: 1000}},
+		},
+		{
+			name:    "other brackets are text",
+			content: `[00:01.00][Chorus] I <3 you <b>so</b>`,
+			want:    []LyricEntry{{Text: "[Chorus] I <3 you <b>so</b>", Ms: 1000}},
+		},
+		{
+			name:    "bracketed time in the text",
+			content: "[00:01.00]Meet me at [12:30] tonight\n[00:02]Or at [1:15]",
+			want:    []LyricEntry{{Text: "Meet me at [12:30] tonight", Ms: 1000}, {Text: "Or at [1:15]", Ms: 2000}},
+		},
+		{
+			name:    "bracketed time at the start of the text",
+			content: `[00:12.00][00:15.00][3:16] John`,
+			want:    []LyricEntry{{Text: "[3:16] John", Ms: 12000}, {Text: "[3:16] John", Ms: 15000}},
+		},
+		{
+			name:    "repeated timestamps without fractions",
+			content: `[00:01][00:05]Text`,
+			want:    []LyricEntry{{Text: "Text", Ms: 1000}, {Text: "Text", Ms: 5000}},
+		},
+		{
+			name:    "marks without text",
+			content: "[00:01.00]<00:01.00>\n[00:02.00]Text",
+			want:    []LyricEntry{{Text: "Text", Ms: 2000}},
+		},
+		{
+			name:    "positive offset clamped at zero",
+			content: "[offset:+500]\n[00:00.20]A\n[00:01.00][00:02.00]B",
+			want:    []LyricEntry{{Text: "A", Ms: 0}, {Text: "B", Ms: 500}, {Text: "B", Ms: 1500}},
+		},
+		{
+			name:    "negative offset after the lyrics",
+			content: "[00:01.00]A\n[offset:-500]",
+			want:    []LyricEntry{{Text: "A", Ms: 1500}},
+		},
+		{
+			name:    "offset without sign, with spaces and capitals",
+			content: "[ Offset : 500 ]\n[00:01.00]A",
+			want:    []LyricEntry{{Text: "A", Ms: 500}},
+		},
+		{
+			name:    "largest timestamp",
+			content: "[71582:47.295]Fits\n[71582:47.296]Too large\n[99999999999999999999:00.00]Too large",
+			want:    []LyricEntry{{Text: "Fits", Ms: 4294967295}},
+		},
+		{
+			name:    "one of several timestamps too large",
+			content: "[00:01.00][71583:00.00]Dropped\n[00:02.00]Kept",
+			want:    []LyricEntry{{Text: "Kept", Ms: 2000}},
+		},
 	}
 
 	for _, tt := range tests {
@@ -127,6 +244,61 @@ func TestParseLRC(t *testing.T) {
 			}
 			if !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("parseLRC() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestParseLRCWarnings(t *testing.T) {
+	tests := []struct {
+		name    string
+		content string
+		want    string
+	}{
+		{"parsed", "[00:01.00]A\r\n[0:02]B", ""},
+		{"blank and textless lines", "\n[00:01.00]A\n  \n[00:02.00]\n[00:03.00] <00:03.00>\n", ""},
+		{
+			"metadata",
+			"\ufeff[ar:Name]\n[length:03:20]\n[ti:Song [Live]]\n[al:A] [by:B]\n[offset:]\n[offset:+500]\n[#:note]\n[00:01.00]A",
+			"",
+		},
+		{
+			"lines that cannot be parsed",
+			"[00:01.00]A\n\nplain text\n[Chorus]\n[00:xx]B\n[71583:00.00]C\n[00:01.0000]D\n[ar:Name][00:02.00]E [Live]",
+			"Warning: failed to parse LRC line 3\n" +
+				"Warning: failed to parse LRC line 4\n" +
+				"Warning: failed to parse LRC line 5\n" +
+				"Warning: failed to parse LRC line 6\n" +
+				"Warning: failed to parse LRC line 7\n" +
+				"Warning: failed to parse LRC line 8\n",
+		},
+		{"invalid offset", "[00:01.00]A\n[offset:soon]", "Warning: failed to parse LRC line 2\n"},
+		{"offset pushes a line past the limit", "[offset:-1]\n[00:01.00]A\n[71582:47.295]B", "Warning: failed to parse LRC line 3\n"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stderr, err := os.Create(filepath.Join(t.TempDir(), "stderr"))
+			if err != nil {
+				t.Fatalf("failed to create stderr file: %v", err)
+			}
+			original := os.Stderr
+			os.Stderr = stderr
+			_, parseErr := parseLRC(tt.content)
+			os.Stderr = original
+			if err := stderr.Close(); err != nil {
+				t.Fatalf("failed to close stderr file: %v", err)
+			}
+			if parseErr != nil {
+				t.Fatalf("parseLRC() error = %v", parseErr)
+			}
+
+			got, err := os.ReadFile(stderr.Name())
+			if err != nil {
+				t.Fatalf("failed to read stderr file: %v", err)
+			}
+			if string(got) != tt.want {
+				t.Errorf("stderr = %q, want %q", got, tt.want)
 			}
 		})
 	}
