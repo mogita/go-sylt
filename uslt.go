@@ -6,13 +6,6 @@ import (
 	"strings"
 )
 
-// Flags in the second flag byte of a frame header that add bytes in front of the frame data. With any other flag, the data cannot be compared.
-const (
-	frameFlagGroupV23   byte = 0x20 // adds 1 byte
-	frameFlagGroupV24   byte = 0x40 // adds 1 byte
-	frameFlagDataLength byte = 0x01 // adds 4 bytes, ID3v2.4 only
-)
-
 // addUSLT adds the lyrics to the frames of t as plain text, one line per entry. It removes the USLT frames that have the same language and no descriptor.
 func (t *id3Tag) addUSLT(entries []LyricEntry, lang string) {
 	var frames []byte
@@ -52,25 +45,10 @@ func isPlainLyrics(frame []byte, version byte, lang string) bool {
 	if !bytes.HasPrefix(frame, []byte("USLT")) {
 		return false
 	}
-	format, data := frame[9], frame[id3HeaderSize:]
-	group, dataLength := frameFlagGroupV24, frameFlagDataLength
-	if version == 3 {
-		group, dataLength = frameFlagGroupV23, 0
-	}
-	if format&^(group|dataLength) != 0 {
+	data, err := frameData(frame, version)
+	if err != nil || len(data) < 4 {
 		return false
 	}
-	skip := 0
-	if format&group != 0 {
-		skip++
-	}
-	if format&dataLength != 0 {
-		skip += 4
-	}
-	if len(data) < skip+4 {
-		return false
-	}
-	data = data[skip:]
 
 	encoding, descriptor := data[0], data[4:]
 	if encoding > encodingUTF8 || !strings.EqualFold(string(data[1:4]), lang) {
