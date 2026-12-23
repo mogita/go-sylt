@@ -22,6 +22,7 @@ Usage:
 
 Options (before the file names):
   --lang <code>   Lyrics language, a 3-letter ISO 639-2 code (default: und)
+  --uslt          Also add plain lyrics (USLT), for players that ignore SYLT
   --version       Show the version
   -h, --help      Show this help
 
@@ -65,6 +66,7 @@ func main() {
 	var opts options
 	var showVersion, showHelp bool
 	flag.StringVar(&opts.lang, "lang", "und", "3-letter ISO 639-2 language code")
+	flag.BoolVar(&opts.uslt, "uslt", false, "Also add plain lyrics (USLT)")
 	flag.BoolVar(&showVersion, "version", false, "Show version information")
 	flag.BoolVar(&showHelp, "help", false, "Show this help")
 	flag.BoolVar(&showHelp, "h", false, "Show this help")
@@ -116,7 +118,11 @@ func main() {
 			os.Exit(1)
 		}
 
-		fmt.Println("Successfully added SYLT lyrics to MP3 file")
+		if opts.uslt {
+			fmt.Println("Successfully added SYLT and plain lyrics (USLT) to MP3 file")
+		} else {
+			fmt.Println("Successfully added SYLT lyrics to MP3 file")
+		}
 	default:
 		fmt.Fprintf(os.Stderr, "Error: too many arguments (options go before the file names)\n%s", helpHint)
 		os.Exit(1)

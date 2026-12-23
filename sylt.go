@@ -345,6 +345,7 @@ func getOutputPath(inputPath string) string {
 // options are the command line options for adding lyrics.
 type options struct {
 	lang string
+	uslt bool
 }
 
 // processFiles handles the main logic
@@ -398,6 +399,9 @@ func processFiles(mp3File, lyricsFile string, opts options) error {
 		payload = buildSYLTEncoded(entries, opts.lang, encodingUTF16BOM)
 	} else {
 		payload = buildSYLT(entries, opts.lang)
+	}
+	if opts.uslt {
+		tag.addUSLT(entries, opts.lang)
 	}
 	newTag, err := tag.withSYLT(payload)
 	if err != nil {
