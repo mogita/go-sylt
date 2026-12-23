@@ -316,6 +316,61 @@ func TestParseLyrics(t *testing.T) {
 	}
 }
 
+func TestParseLyricsSortsByTimestamp(t *testing.T) {
+	// Short slices stay in order even with an unstable sort, so this case needs many equal entries.
+	equalContent := "[00:20.00]Last\n"
+	var equalWant []LyricEntry
+	for _, r := range "abcdefghijklmnopqrstuvwxyz" {
+		equalContent += "[00:10.00]" + string(r) + "\n"
+		equalWant = append(equalWant, LyricEntry{Text: string(r), Ms: 10000})
+	}
+	equalWant = append(equalWant, LyricEntry{Text: "Last", Ms: 20000})
+
+	tests := []struct {
+		name     string
+		content  string
+		filename string
+		want     []LyricEntry
+	}{
+		{
+			name:     "LRC repeated timestamps",
+			content:  "[00:10.00][00:50.00]Chorus\n[00:20.00]Verse",
+			filename: "test.lrc",
+			want:     []LyricEntry{{Text: "Chorus", Ms: 10000}, {Text: "Verse", Ms: 20000}, {Text: "Chorus", Ms: 50000}},
+		},
+		{
+			name:     "SRT cues out of order",
+			content:  "1\n00:00:20,000 --> 00:00:25,000\nSecond\n\n2\n00:00:10,000 --> 00:00:15,000\nFirst",
+			filename: "test.srt",
+			want:     []LyricEntry{{Text: "First", Ms: 10000}, {Text: "Second", Ms: 20000}},
+		},
+		{
+			name:     "VTT cues out of order",
+			content:  "WEBVTT\n\n00:20.000 --> 00:25.000\nSecond\n\n00:10.000 --> 00:15.000\nFirst",
+			filename: "test.vtt",
+			want:     []LyricEntry{{Text: "First", Ms: 10000}, {Text: "Second", Ms: 20000}},
+		},
+		{
+			name:     "equal timestamps keep file order",
+			content:  equalContent,
+			filename: "test.lrc",
+			want:     equalWant,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := parseLyrics(tt.content, tt.filename)
+			if err != nil {
+				t.Fatalf("parseLyrics() error = %v", err)
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("parseLyrics() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestBuildSYLT(t *testing.T) {
 	entries := []LyricEntry{
 		{Text: "Line one", Ms: 0},
