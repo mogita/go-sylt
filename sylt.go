@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/binary"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -349,8 +350,10 @@ func getOutputPath(inputPath string) string {
 
 // options are the command line options for adding lyrics.
 type options struct {
-	lang string
-	uslt bool
+	lang    string
+	uslt    bool
+	output  string // empty means the default path
+	inPlace bool
 }
 
 // processFiles handles the main logic
@@ -383,8 +386,15 @@ func processFiles(mp3File, lyricsFile string, opts options) error {
 		return fmt.Errorf("failed to parse lyrics: %v", err)
 	}
 
+	if opts.inPlace {
+		return updateInPlace(mp3File, entries, opts)
+	}
+
 	// Generate output path
-	outputPath := getOutputPath(mp3File)
+	outputPath, err := chooseOutputPath(mp3File, opts)
+	if err != nil {
+		return err
+	}
 
 	src, err := os.Open(mp3File)
 	if err != nil {
@@ -393,9 +403,37 @@ func processFiles(mp3File, lyricsFile string, opts options) error {
 	defer src.Close()
 
 	// Build the whole tag before touching the output path
+	newTag, audio, err := addLyrics(src, entries, opts)
+	if err != nil {
+		return err
+	}
+	if err := writeOutput(outputPath, newTag, audio); err != nil {
+		return fmt.Errorf("failed to write output MP3 file: %v", err)
+	}
+
+	return nil
+}
+
+// chooseOutputPath returns the path for a new MP3 file. A path from -o must not exist yet.
+func chooseOutputPath(mp3File string, opts options) (string, error) {
+	if opts.output == "" {
+		return getOutputPath(mp3File), nil
+	}
+	if _, err := os.Lstat(opts.output); err == nil {
+		return "", fmt.Errorf("the output file already exists: %s (use --in-place to update an MP3 file)", opts.output)
+	}
+	dir := filepath.Dir(opts.output)
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return "", fmt.Errorf("output folder not found: %s", dir)
+	}
+	return opts.output, nil
+}
+
+// addLyrics reads the tag of the MP3 file and returns the complete new tag with the lyrics, and the audio that follows it.
+func addLyrics(src io.Reader, entries []LyricEntry, opts options) (newTag []byte, audio io.Reader, err error) {
 	tag, audio, err := parseTag(src)
 	if err != nil {
-		return fmt.Errorf("failed to read ID3 tag: %v", err)
+		return nil, nil, fmt.Errorf("failed to read ID3 tag: %v", err)
 	}
 
 	// Build SYLT payload
@@ -409,16 +447,11 @@ func processFiles(mp3File, lyricsFile string, opts options) error {
 		tag.addUSLT(entries, opts.lang)
 	}
 	tag.removeLyrics("SYLT", opts.lang)
-	newTag, err := tag.withSYLT(payload)
+	newTag, err = tag.withSYLT(payload)
 	if err != nil {
-		return fmt.Errorf("failed to build ID3 tag: %v", err)
+		return nil, nil, fmt.Errorf("failed to build ID3 tag: %v", err)
 	}
-
-	if err := writeOutput(outputPath, newTag, audio); err != nil {
-		return fmt.Errorf("failed to write output MP3 file: %v", err)
-	}
-
-	return nil
+	return newTag, audio, nil
 }
 
 // parseSYLTFrame parses SYLT frame data and returns entries and language code
