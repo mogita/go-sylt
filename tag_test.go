@@ -53,6 +53,7 @@ func TestProcessFiles_PreservesTag(t *testing.T) {
 	cover := "\x03image/png\x00\x03\x00" + strings.Repeat("\x89PNG\xff\x00", 125) + "\x01\x02\x03" // 766 bytes
 	text200 := "\x03" + strings.Repeat("a", 199)
 	pad := strings.Repeat("\x00", 50)
+	otherSYLT := strings.Replace(testSYLTFrame, "eng", "zho", 1)
 
 	tests := []struct {
 		name        string
@@ -94,7 +95,7 @@ func TestProcessFiles_PreservesTag(t *testing.T) {
 		{"v2.4 footer flag without footer", makeTag(4, 0x10, title+artist), 4, 0, title + artist},
 		{"duplicate comments", makeTag(4, 0, "COMM\x00\x00\x00\x08\x00\x00\x03eng\x00one"+"COMM\x00\x00\x00\x08\x00\x00\x03eng\x00two"), 4, 0,
 			"COMM\x00\x00\x00\x08\x00\x00\x03eng\x00one" + "COMM\x00\x00\x00\x08\x00\x00\x03eng\x00two"},
-		{"existing SYLT", makeTag(4, 0, testSYLTFrame+title), 4, 0, testSYLTFrame + title},
+		{"existing SYLT in another language", makeTag(4, 0, otherSYLT+title), 4, 0, otherSYLT + title},
 		{"empty frames", makeTag(3, 0, title+"TENC\x00\x00\x00\x00\x00\x00"+artist+"TCOP\x00\x00\x00\x00\x00\x00"), 3, 0, title + artist},
 		{"stray data after the padding", makeTag(3, 0, title+artist+pad+"junk"+pad), 3, 0, title + artist},
 		{"v2.4 plain size before padding with stray data", makeTag(4, 0, "TALB\x00\x00\x01\x00\x00\x00\x03"+strings.Repeat("b", 255)+pad+"junk"), 4, 0,
@@ -133,6 +134,60 @@ func TestProcessFiles_PreservesTag(t *testing.T) {
 			if n := len(tag.GetFrames("SYLT")); n != wantSYLT {
 				t.Errorf("the read path finds %d SYLT frames, want %d", n, wantSYLT)
 			}
+		})
+	}
+}
+
+func TestProcessFiles_ReplacesSYLT(t *testing.T) {
+	const title, artist = "TIT2\x00\x00\x00\x06\x00\x00\x03Title", "TPE1\x00\x00\x00\x07\x00\x00\x03Artist"
+	// The data must be shorter than 128 bytes, so that its size is the same in ID3v2.3 and ID3v2.4.
+	sylt := func(format byte, data string) string {
+		return "SYLT\x00\x00\x00" + string([]byte{byte(len(data)), 0, format}) + data
+	}
+	tests := []struct {
+		name     string
+		version  byte
+		frames   string
+		replaced bool
+	}{
+		{"UTF-8", 4, testSYLTFrame, true},
+		{"UTF-16 with BOM", 3, testSYLTFrameV23, true},
+		{"UTF-16 descriptor without BOM", 3, sylt(0, "\x01eng\x02\x01\x00\x00\xff\xfeo\x00\x00\x00\x00\x00\x00\x01"), true},
+		{"UTF-16BE", 4, sylt(0, "\x02eng\x02\x01\x00\x00\x00o\x00\x00\x00\x00\x00\x01"), true},
+		{"ISO-8859-1", 3, sylt(0, "\x00eng\x02\x01\x00old\x00\x00\x00\x00\x01"), true},
+		{"no text", 4, sylt(0, "\x03eng\x02\x01\x00"), true},
+		{"uppercase language", 4, sylt(0, "\x03ENG\x02\x01\x00old\x00\x00\x00\x00\x01"), true},
+		{"several", 4, testSYLTFrame + testSYLTFrame, true},
+		{"other timestamp format", 4, sylt(0, "\x03eng\x01\x01\x00old\x00\x00\x00\x00\x01"), true},
+		{"other content type", 4, sylt(0, "\x03eng\x02\x05\x00Am\x00\x00\x00\x00\x01"), true},
+		{"v2.4 group and data length", 4, sylt(0x41, "\x80\x00\x00\x00\x0f\x03eng\x02\x01\x00old\x00\x00\x00\x00\x01"), true},
+		{"v2.3 group", 3, sylt(0x20, "\x80\x00eng\x02\x01\x00old\x00\x00\x00\x00\x01"), true},
+
+		{"other language", 4, sylt(0, "\x03zho\x02\x01\x00old\x00\x00\x00\x00\x01"), false},
+		{"descriptor", 4, sylt(0, "\x03eng\x02\x01x\x00old\x00\x00\x00\x00\x01"), false},
+		{"UTF-16 descriptor", 3, sylt(0, "\x01eng\x02\x01\xff\xfex\x00\x00\x00\xff\xfeo\x00\x00\x00\x00\x00\x00\x01"), false},
+		{"plain lyrics", 4, "USLT\x00\x00\x00\x08\x00\x00\x03eng\x00old", false},
+		{"compressed", 4, sylt(0x09, "\x00\x00\x00\x0f\x03eng\x02\x01\x00old"), false},
+		{"encrypted", 3, sylt(0x40, "\x80\x03eng\x02\x01\x00old"), false},
+		{"no descriptor", 4, sylt(0, "\x03eng\x02\x01"), false},
+		{"too short", 4, sylt(0, "\x03eng\x02"), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mp3Path, lrcPath := writeTestInput(t, makeTag(tt.version, 0, title+tt.frames+artist)+testAudio)
+			if err := processFiles(mp3Path, lrcPath, options{lang: "eng"}); err != nil {
+				t.Fatal(err)
+			}
+			want := title + tt.frames + artist
+			if tt.replaced {
+				want = title + artist
+			}
+			if tt.version == 3 {
+				want += testSYLTFrameV23
+			} else {
+				want += testSYLTFrame
+			}
+			checkContent(t, getOutputPath(mp3Path), makeTag(tt.version, 0, want+strings.Repeat("\x00", id3PaddingBytes))+testAudio)
 		})
 	}
 }

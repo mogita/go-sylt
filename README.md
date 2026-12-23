@@ -132,6 +132,8 @@ On Windows, give a file name instead of using `>`, because PowerShell can damage
 
 For the full list, see the [ISO 639-2 language code list](https://www.loc.gov/standards/iso639-2/php/code_list.php).
 
+An MP3 file can have lyrics in several languages. New lyrics replace the ones that the file already has in the same language, unless those have a description.
+
 ### Plain lyrics
 
 Some players ignore SYLT and show no lyrics. With `--uslt`, `go-sylt` also writes the lyrics as plain text without timestamps, in a USLT frame:
