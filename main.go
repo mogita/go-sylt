@@ -26,7 +26,7 @@ Usage:
 Options (before the file names):
   --lang <code>   Lyrics language, a 3-letter ISO 639-2 code (default: und)
   --uslt          Also add plain lyrics (USLT), for players that ignore SYLT
-  -o <path>       Write the result to this path. An existing file is replaced.
+  -o <path>       Write the result to this new file
   --in-place      Update the MP3 itself instead of writing a copy
   --export        Print the lyrics as LRC, or save them to a new .lrc file.
                   --lang selects the language if the MP3 has several.

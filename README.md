@@ -158,11 +158,9 @@ go-sylt -o tagged/song.mp3 song.mp3 lyrics.lrc
 go-sylt --in-place song.mp3 lyrics.lrc
 ```
 
-With `-o`, an existing file is replaced, and the folder must already exist.
+`-o` never replaces an existing file, and the folder must already exist.
 
-`--in-place` writes a new file first and then replaces the input file with it. If anything fails, or if another program changes the file at the same time, the input file stays as it is. Other hard links to it keep the old content, and extra file data such as Finder tags is lost.
-
-On macOS and Linux, permissions and access control lists stay the same. The owner and group stay the same where the system allows it. Otherwise the file gets yours, and nobody else gets more access than before. On Windows, permissions that were set on the file itself are lost.
+`--in-place` first writes the complete new version to `song.mp3.go-sylt.tmp`, then copies it into the MP3 file. The MP3 stays the same file, so it keeps its permissions, links and Finder tags. If something goes wrong before the last step, for example because the disk is full, the MP3 file stays unchanged. If the computer crashes during the last step, the MP3 file can be damaged, but the `.tmp` file is complete. The next run then tells you what to do.
 
 ## Encoding
 
