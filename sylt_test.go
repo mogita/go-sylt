@@ -171,6 +171,90 @@ continues here`,
 			want:    nil,
 			wantErr: true,
 		},
+		{
+			name: "SRT tags are removed",
+			content: `1
+00:00:01,000 --> 00:00:02,000
+<i>One</i>
+
+2
+00:00:02,000 --> 00:00:03,000
+<B>Two</B> <u>three</u> <s>four</s> <font color="#ff0000" size="3">five</font>
+
+3
+00:00:03,000 --> 00:00:04,000
+One <i> two </i> <b> three </b>`,
+			want: []LyricEntry{
+				{Text: "One", Ms: 1000},
+				{Text: "Two three four five", Ms: 2000},
+				{Text: "One two three", Ms: 3000},
+			},
+		},
+		{
+			name: "SRT text that is not markup is kept",
+			content: `1
+00:00:01,000 --> 00:00:02,000
+<i>I <3 you</i>
+
+2
+00:00:02,000 --> 00:00:03,000
+<b>a < b > c</b>
+
+3
+00:00:03,000 --> 00:00:04,000
+<u>Rock &amp; roll</u>
+
+4
+00:00:04,000 --> 00:00:05,000
+<s><sigh> <b and i> wide  gap</s>`,
+			want: []LyricEntry{
+				{Text: "I <3 you", Ms: 1000},
+				{Text: "a < b > c", Ms: 2000},
+				{Text: "Rock &amp; roll", Ms: 3000},
+				{Text: "<sigh> <b and i> wide  gap", Ms: 4000},
+			},
+		},
+		{
+			name: "SRT with CRLF line endings",
+			content: "1\r\n00:00:01,000 --> 00:00:02,000\r\nLine one\r\ncontinues here\r\n\r\n" +
+				"2\r\n00:00:02,000 --> 00:00:03,000\r\n<i>\r\nLine <font\r\ncolor=\"red\">two</font>\r\n</i>\r\n",
+			want: []LyricEntry{
+				{Text: "Line one continues here", Ms: 1000},
+				{Text: "Line two", Ms: 2000},
+			},
+		},
+		{
+			name: "SRT cue with only markup is skipped",
+			content: `1
+00:00:01,000 --> 00:00:02,000
+<i> </i>
+
+2
+00:00:02,000 --> 00:00:03,000
+Line two`,
+			want: []LyricEntry{
+				{Text: "Line two", Ms: 2000},
+			},
+		},
+		{
+			name: "SRT timestamps with a dot or one hour digit",
+			content: `1
+00:00:03.000 --> 00:00:04.000
+Dot
+
+2
+0:00:05,000 --> 0:00:06,000
+One digit
+
+3
+1:00:07.250 --> 01:00:08,000
+Both`,
+			want: []LyricEntry{
+				{Text: "Dot", Ms: 3000},
+				{Text: "One digit", Ms: 5000},
+				{Text: "Both", Ms: 3607250},
+			},
+		},
 	}
 
 	for _, tt := range tests {
@@ -276,6 +360,73 @@ followup line`,
 				{Text: "00:99.999 --> 00:50.000 followup line", Ms: 1000},
 			},
 			wantErr: false,
+		},
+		{
+			name: "VTT tags are removed",
+			content: `WEBVTT
+
+00:01.000 --> 00:02.000
+<v Bob>Rock &amp; <b>roll</b>
+
+00:02.000 --> 00:03.000
+<v.first Bob>One</v> <c.loud.red>two</c> <I>three</I> <u>four</u> <lang en-GB>five</lang>
+
+00:03.000 --> 00:04.000
+<ruby>One<rt> two</rt></ruby>
+
+00:04.000 --> 00:05.000
+<00:00:04.000><c> One</c> <00:04.500><c> two</c>`,
+			want: []LyricEntry{
+				{Text: "Rock & roll", Ms: 1000},
+				{Text: "One two three four five", Ms: 2000},
+				{Text: "One two", Ms: 3000},
+				{Text: "One two", Ms: 4000},
+			},
+		},
+		{
+			name: "VTT text that is not markup is kept",
+			content: `WEBVTT
+
+00:01.000 --> 00:02.000
+<i>I <3 you</i>
+
+00:02.000 --> 00:03.000
+<b>a < b > c</b>
+
+00:03.000 --> 00:04.000
+&lt;i&gt;R&B&lt;/i&gt;
+
+00:04.000 --> 00:05.000
+<c><chorus> wide  gap</c>`,
+			want: []LyricEntry{
+				{Text: "I <3 you", Ms: 1000},
+				{Text: "a < b > c", Ms: 2000},
+				{Text: "<i>R&B</i>", Ms: 3000},
+				{Text: "<chorus> wide  gap", Ms: 4000},
+			},
+		},
+		{
+			name:    "VTT with CRLF line endings and a tag over two lines",
+			content: "WEBVTT\r\n\r\n00:01.000 --> 00:02.000\r\n<v\r\nBob>Line one\r\ncontinues here</v>\r\n",
+			want: []LyricEntry{
+				{Text: "Line one continues here", Ms: 1000},
+			},
+		},
+		{
+			name: "VTT cue with only markup is skipped",
+			content: `WEBVTT
+
+00:01.000 --> 00:02.000
+<v Bob> </v>
+
+00:02.000 --> 00:03.000
+<i>&nbsp;</i>
+
+00:03.000 --> 00:04.000
+Line three`,
+			want: []LyricEntry{
+				{Text: "Line three", Ms: 3000},
+			},
 		},
 	}
 
