@@ -403,6 +403,7 @@ func processFiles(mp3File, lyricsFile string, opts options) error {
 	if opts.uslt {
 		tag.addUSLT(entries, opts.lang)
 	}
+	tag.removeLyrics("SYLT", opts.lang)
 	newTag, err := tag.withSYLT(payload)
 	if err != nil {
 		return fmt.Errorf("failed to build ID3 tag: %v", err)

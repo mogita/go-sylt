@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 )
 
 const (
@@ -115,6 +116,47 @@ func (t id3Tag) withSYLT(payload []byte) ([]byte, error) {
 	out = append(out, t.frames...)
 	out = appendFrame(out, t.version, []byte("SYLT"), 0, 0, payload)
 	return append(out, make([]byte, id3PaddingBytes)...), nil
+}
+
+// removeLyrics removes the frames with the given id, "SYLT" or "USLT", that have the same language and no descriptor. A tag may hold only one such frame.
+func (t *id3Tag) removeLyrics(id, lang string) {
+	var frames []byte
+	for rest := t.frames; len(rest) > 0; {
+		size := binary.BigEndian.Uint32(rest[4:])
+		if t.version == 4 {
+			size, _ = decodeSynchsafe(rest[4:])
+		}
+		end := id3HeaderSize + int(size)
+		if !isLyricsFrame(rest[:end], t.version, id, lang) {
+			frames = append(frames, rest[:end]...)
+		}
+		rest = rest[end:]
+	}
+	t.frames = frames
+}
+
+// isLyricsFrame reports whether frame has the given id and language and an empty descriptor. It is false if the frame cannot be read.
+func isLyricsFrame(frame []byte, version byte, id, lang string) bool {
+	if !bytes.HasPrefix(frame, []byte(id)) {
+		return false
+	}
+	descriptorAt := 4 // after the encoding and the language
+	if id == "SYLT" {
+		descriptorAt = 6 // also after the timestamp format and the content type
+	}
+	data, err := frameData(frame, version)
+	if err != nil || len(data) < descriptorAt {
+		return false
+	}
+
+	encoding, descriptor := data[0], data[descriptorAt:]
+	if encoding > encodingUTF8 || !strings.EqualFold(string(data[1:4]), lang) {
+		return false
+	}
+	if (encoding == encodingUTF16BOM || encoding == encodingUTF16BE) && bomByteOrder(descriptor) != nil {
+		descriptor = descriptor[2:]
+	}
+	return bytes.HasPrefix(descriptor, getTextTerminator(encoding))
 }
 
 // writeMP3 writes the new tag, then streams the audio.

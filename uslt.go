@@ -1,31 +1,15 @@
 package main
 
-import (
-	"bytes"
-	"encoding/binary"
-	"strings"
-)
+import "strings"
 
-// addUSLT adds the lyrics to the frames of t as plain text, one line per entry. It removes the USLT frames that have the same language and no descriptor.
+// addUSLT adds the lyrics to the frames of t as plain text, one line per entry. It replaces the plain lyrics that have the same language and no descriptor.
 func (t *id3Tag) addUSLT(entries []LyricEntry, lang string) {
-	var frames []byte
-	for rest := t.frames; len(rest) > 0; {
-		size := binary.BigEndian.Uint32(rest[4:])
-		if t.version == 4 {
-			size, _ = decodeSynchsafe(rest[4:])
-		}
-		end := id3HeaderSize + int(size)
-		if !isPlainLyrics(rest[:end], t.version, lang) {
-			frames = append(frames, rest[:end]...)
-		}
-		rest = rest[end:]
-	}
-
+	t.removeLyrics("USLT", lang)
 	encoding := encodingUTF8
 	if t.version == 3 {
 		encoding = encodingUTF16BOM
 	}
-	t.frames = appendFrame(frames, t.version, []byte("USLT"), 0, 0, buildUSLT(entries, lang, encoding))
+	t.frames = appendFrame(t.frames, t.version, []byte("USLT"), 0, 0, buildUSLT(entries, lang, encoding))
 }
 
 // buildUSLT creates a USLT frame payload with an empty content descriptor.
@@ -38,24 +22,4 @@ func buildUSLT(entries []LyricEntry, lang string, encoding byte) []byte {
 	buf = appendText(buf, "", encoding)
 	buf = appendText(buf, strings.Join(lines, "\n"), encoding)
 	return buf[:len(buf)-len(getTextTerminator(encoding))] // the lyrics end with the frame
-}
-
-// isPlainLyrics reports whether frame is a USLT frame with the given language and an empty descriptor. It is false if the frame cannot be read.
-func isPlainLyrics(frame []byte, version byte, lang string) bool {
-	if !bytes.HasPrefix(frame, []byte("USLT")) {
-		return false
-	}
-	data, err := frameData(frame, version)
-	if err != nil || len(data) < 4 {
-		return false
-	}
-
-	encoding, descriptor := data[0], data[4:]
-	if encoding > encodingUTF8 || !strings.EqualFold(string(data[1:4]), lang) {
-		return false
-	}
-	if (encoding == encodingUTF16BOM || encoding == encodingUTF16BE) && bomByteOrder(descriptor) != nil {
-		descriptor = descriptor[2:]
-	}
-	return bytes.HasPrefix(descriptor, getTextTerminator(encoding))
 }
