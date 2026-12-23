@@ -69,8 +69,10 @@ Binaries for Linux, macOS and Windows are on the [Releases](https://github.com/m
 ## Usage
 
 ```bash
-go-sylt [--lang <code>] <mp3_file> [lyrics_file]
+go-sylt [options] <mp3_file> [lyrics_file]
 ```
+
+Run `go-sylt --help` for all options.
 
 > Currently `go-sylt` supports ID3v2.3 and ID3v2.4 tags only. For MP3 files with older or unsupported ID3 versions, please convert them to a supported version first. You can use tools like [Kid3](https://kid3.kde.org) for this purpose.
 

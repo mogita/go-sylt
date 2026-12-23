@@ -6,6 +6,7 @@ import (
 	"os"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"strings"
 )
 
@@ -49,10 +50,21 @@ func buildVersion(info *debug.BuildInfo, ok bool) string {
 	return strings.TrimPrefix(info.Main.Version, "v")
 }
 
+// checkFlags returns an error if the command line sets an option that is not in allowed. The mode completes the message, as in "when showing lyrics".
+func checkFlags(mode string, allowed ...string) error {
+	var err error
+	flag.Visit(func(f *flag.Flag) {
+		if err == nil && !slices.Contains(allowed, f.Name) {
+			err = fmt.Errorf("%s%s cannot be used %s", strings.Repeat("-", min(len(f.Name), 2)), f.Name, mode)
+		}
+	})
+	return err
+}
+
 func main() {
-	var lang string
+	var opts options
 	var showVersion, showHelp bool
-	flag.StringVar(&lang, "lang", "und", "3-letter ISO 639-2 language code")
+	flag.StringVar(&opts.lang, "lang", "und", "3-letter ISO 639-2 language code")
 	flag.BoolVar(&showVersion, "version", false, "Show version information")
 	flag.BoolVar(&showHelp, "help", false, "Show this help")
 	flag.BoolVar(&showHelp, "h", false, "Show this help")
@@ -79,6 +91,10 @@ func main() {
 	case 1:
 		// Read and display existing SYLT from MP3 file
 		mp3File := args[0]
+		if err := checkFlags("when showing lyrics", "lang"); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n%s", err, helpHint)
+			os.Exit(1)
+		}
 		if err := readSYLT(mp3File); err != nil {
 			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 			os.Exit(1)
@@ -88,13 +104,14 @@ func main() {
 		mp3File := args[0]
 		lyricsFile := args[1]
 
-		normLang, err := normalizeLanguageCode(lang)
+		lang, err := normalizeLanguageCode(opts.lang)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 			os.Exit(1)
 		}
 
-		if err := processFiles(mp3File, lyricsFile, normLang); err != nil {
+		opts.lang = lang
+		if err := processFiles(mp3File, lyricsFile, opts); err != nil {
 			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 			os.Exit(1)
 		}

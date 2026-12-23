@@ -35,7 +35,7 @@ func TestProcessFiles_OriginalUnmodified(t *testing.T) {
 		t.Fatalf("failed to write lyrics: %v", err)
 	}
 
-	if err := processFiles(mp3Path, lyricsPath, "eng"); err != nil {
+	if err := processFiles(mp3Path, lyricsPath, options{lang: "eng"}); err != nil {
 		t.Fatalf("processFiles failed: %v", err)
 	}
 
@@ -83,7 +83,7 @@ func TestProcessFiles_LargeFileRoundtrip(t *testing.T) {
 		t.Fatalf("write lyrics: %v", err)
 	}
 
-	if err := processFiles(mp3Path, lyricsPath, "eng"); err != nil {
+	if err := processFiles(mp3Path, lyricsPath, options{lang: "eng"}); err != nil {
 		t.Fatalf("processFiles failed: %v", err)
 	}
 
@@ -109,7 +109,7 @@ func TestProcessFiles_RoundTripSYLT(t *testing.T) {
 		t.Fatalf("failed to write lyrics: %v", err)
 	}
 
-	if err := processFiles(mp3Path, lyricsPath, "eng"); err != nil {
+	if err := processFiles(mp3Path, lyricsPath, options{lang: "eng"}); err != nil {
 		t.Fatalf("processFiles failed: %v", err)
 	}
 
@@ -162,7 +162,7 @@ func TestReadSYLT_AfterProcess(t *testing.T) {
 	if err := os.WriteFile(lyricsPath, []byte("[00:01.00]Hello"), 0644); err != nil {
 		t.Fatalf("write lyrics: %v", err)
 	}
-	if err := processFiles(mp3Path, lyricsPath, "und"); err != nil {
+	if err := processFiles(mp3Path, lyricsPath, options{lang: "und"}); err != nil {
 		t.Fatalf("processFiles: %v", err)
 	}
 

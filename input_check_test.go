@@ -38,7 +38,7 @@ func TestProcessFiles_RejectsOtherFormats(t *testing.T) {
 			writeTestFile(t, input, tt.head+strings.Repeat("\x00", 64))
 			writeTestFile(t, lyrics, "[00:01.00]Hello")
 
-			err := processFiles(input, lyrics, "eng")
+			err := processFiles(input, lyrics, options{lang: "eng"})
 			if err == nil {
 				t.Fatal("processFiles succeeded; want an error")
 			}
@@ -50,7 +50,7 @@ func TestProcessFiles_RejectsOtherFormats(t *testing.T) {
 			}
 
 			writeTestFile(t, output, "existing output")
-			if err := processFiles(input, lyrics, "eng"); err == nil {
+			if err := processFiles(input, lyrics, options{lang: "eng"}); err == nil {
 				t.Fatal("processFiles succeeded with an existing output; want an error")
 			}
 			if got, err := os.ReadFile(output); err != nil || string(got) != "existing output" {
@@ -71,7 +71,7 @@ func TestProcessFiles_DirectoryInput(t *testing.T) {
 	output := getOutputPath(input)
 	writeTestFile(t, output, "existing output")
 
-	if err := processFiles(input, lyrics, "eng"); err == nil {
+	if err := processFiles(input, lyrics, options{lang: "eng"}); err == nil {
 		t.Fatal("processFiles succeeded on a directory; want an error")
 	}
 	if got, err := os.ReadFile(output); err != nil || string(got) != "existing output" {

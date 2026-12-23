@@ -92,7 +92,7 @@ func TestProcessFiles_UTF16Lyrics(t *testing.T) {
 				t.Fatalf("failed to write lyrics: %v", err)
 			}
 
-			if err := processFiles(mp3Path, lyricsPath, "zho"); err != nil {
+			if err := processFiles(mp3Path, lyricsPath, options{lang: "zho"}); err != nil {
 				t.Fatalf("processFiles failed: %v", err)
 			}
 
@@ -126,7 +126,7 @@ func TestProcessFiles_BadEncodingLeavesOutputAlone(t *testing.T) {
 	}
 	outputPath := getOutputPath(mp3Path)
 
-	err := processFiles(mp3Path, lyricsPath, "zho")
+	err := processFiles(mp3Path, lyricsPath, options{lang: "zho"})
 	if err == nil || !strings.Contains(err.Error(), "not valid UTF-8") {
 		t.Errorf("processFiles() error = %v, want it to contain %q", err, "not valid UTF-8")
 	}
@@ -138,7 +138,7 @@ func TestProcessFiles_BadEncodingLeavesOutputAlone(t *testing.T) {
 	if err := os.WriteFile(outputPath, existing, 0644); err != nil {
 		t.Fatalf("failed to write existing output: %v", err)
 	}
-	if err := processFiles(mp3Path, lyricsPath, "zho"); err == nil {
+	if err := processFiles(mp3Path, lyricsPath, options{lang: "zho"}); err == nil {
 		t.Error("processFiles() succeeded with an existing output file, want an error")
 	}
 	got, err := os.ReadFile(outputPath)
