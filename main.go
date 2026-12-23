@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -19,10 +20,13 @@ Read and write synced lyrics (SYLT) in MP3 files.
 Usage:
   go-sylt [options] <mp3_file> <lyrics_file>   Add lyrics to a copy of the MP3
   go-sylt <mp3_file>                           Show the lyrics in the MP3
+  go-sylt --export <mp3_file> [lrc_file]       Export the lyrics as LRC
 
 Options (before the file names):
   --lang <code>   Lyrics language, a 3-letter ISO 639-2 code (default: und)
   --uslt          Also add plain lyrics (USLT), for players that ignore SYLT
+  --export        Print the lyrics as LRC, or save them to a new .lrc file.
+                  --lang selects the language if the MP3 has several.
   --version       Show the version
   -h, --help      Show this help
 
@@ -64,9 +68,10 @@ func checkFlags(mode string, allowed ...string) error {
 
 func main() {
 	var opts options
-	var showVersion, showHelp bool
+	var export, showVersion, showHelp bool
 	flag.StringVar(&opts.lang, "lang", "und", "3-letter ISO 639-2 language code")
 	flag.BoolVar(&opts.uslt, "uslt", false, "Also add plain lyrics (USLT)")
+	flag.BoolVar(&export, "export", false, "Export the lyrics as LRC")
 	flag.BoolVar(&showVersion, "version", false, "Show version information")
 	flag.BoolVar(&showHelp, "help", false, "Show this help")
 	flag.BoolVar(&showHelp, "h", false, "Show this help")
@@ -85,6 +90,34 @@ func main() {
 	}
 
 	args := flag.Args()
+
+	if export {
+		err := checkFlags("with --export", "export", "lang")
+		if err == nil && len(args) != 1 && len(args) != 2 {
+			err = errors.New("--export needs an MP3 file and at most one LRC file (options go before the file names)")
+		}
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n%s", err, helpHint)
+			os.Exit(1)
+		}
+
+		langGiven := false
+		flag.Visit(func(f *flag.Flag) { langGiven = langGiven || f.Name == "lang" })
+		lrc, err := exportLRC(args[0], opts.lang, langGiven)
+		if err == nil && len(args) == 2 {
+			err = writeLRC(args[1], lrc)
+		} else if err == nil {
+			_, err = os.Stdout.WriteString(lrc)
+		}
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
+		if len(args) == 2 {
+			fmt.Printf("Successfully exported the lyrics to %s\n", args[1])
+		}
+		return
+	}
 
 	switch len(args) {
 	case 0:

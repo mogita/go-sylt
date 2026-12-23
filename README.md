@@ -15,6 +15,7 @@
 - Read and display existing SYLT lyrics from MP3 files
 - Creates output files with " - sylt" suffix to preserve originals
 - Can also write plain lyrics (USLT) for players that ignore SYLT
+- Export the lyrics from an MP3 file to a new LRC file
 
 > Still, backing up originals is recommended.
 
@@ -92,6 +93,20 @@ go-sylt --lang zho song.mp3 subtitles.vtt
 # Read existing SYLT lyrics from MP3 file and display
 go-sylt song.mp3
 ```
+
+### Export lyrics
+
+```bash
+# Save the lyrics to a new LRC file
+go-sylt --export song.mp3 lyrics.lrc
+
+# Print the lyrics as LRC
+go-sylt --export song.mp3
+```
+
+You can edit the LRC file and add it to the MP3 file again. An existing LRC file is never replaced. If the lyrics are timed by word, the export keeps only the start time of each line. If the MP3 file has lyrics in several languages, choose one with `--lang`.
+
+On Windows, give a file name instead of using `>`, because PowerShell can damage non-Latin text.
 
 ### Language codes
 
