@@ -8,10 +8,11 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"syscall"
 )
 
-// writeOutput writes the new MP3 to a temporary file next to path, then renames it over path. If anything fails, path stays unchanged.
-func writeOutput(path string, tag []byte, audio io.Reader) (err error) {
+// writeOutput writes the new MP3 to a temporary file next to path, then renames it over path. If anything fails, path stays unchanged. It closes src, the file behind audio, before the rename, because Windows cannot replace an open file.
+func writeOutput(path string, tag []byte, audio io.Reader, src io.Closer) (err error) {
 	// A rename would silently replace a read-only file, so an existing file must be writable.
 	mode := fs.FileMode(0666)
 	existing, err := os.OpenFile(path, os.O_RDWR, 0)
@@ -44,6 +45,15 @@ func writeOutput(path string, tag []byte, audio io.Reader) (err error) {
 		_ = tmp.Chmod(mode)
 	}
 	err = writeMP3(tmp, tag, audio)
+	_ = src.Close()
+	if err == nil && exists {
+		// Without this, a power loss soon after the rename could leave neither the old nor the new content.
+		err = tmp.Sync()
+		// Some network and FUSE file systems cannot sync, which is no reason to fail.
+		if errors.Is(err, errors.ErrUnsupported) || errors.Is(err, syscall.ENOTTY) || errors.Is(err, syscall.EINVAL) {
+			err = nil
+		}
+	}
 	if closeErr := tmp.Close(); err == nil {
 		err = closeErr
 	}

@@ -26,6 +26,8 @@ Usage:
 Options (before the file names):
   --lang <code>   Lyrics language, a 3-letter ISO 639-2 code (default: und)
   --uslt          Also add plain lyrics (USLT), for players that ignore SYLT
+  -o <path>       Write the result to this path. An existing file is replaced.
+  --in-place      Update the MP3 itself instead of writing a copy
   --export        Print the lyrics as LRC, or save them to a new .lrc file.
                   --lang selects the language if the MP3 has several.
   --batch         Give each MP3 in a folder the lyrics with the same name
@@ -35,8 +37,9 @@ Options (before the file names):
 Files:
   Lyrics   .lrc, .srt or .vtt, in UTF-8 or UTF-16 with a BOM
   MP3      ID3v2.3 or ID3v2.4 tag, or no tag
-  Output   "song.mp3" becomes "song - sylt.mp3" in the same folder.
-           The original stays unchanged. An older output file is replaced.
+  Output   "song.mp3" becomes "song - sylt.mp3" in the same folder, unless
+           -o or --in-place is used. An older output file is replaced.
+           Only --in-place changes the original.
 
 Examples:
   go-sylt --lang eng song.mp3 song.lrc
@@ -73,6 +76,14 @@ func main() {
 	var export, showVersion, showHelp bool
 	flag.StringVar(&opts.lang, "lang", "und", "3-letter ISO 639-2 language code")
 	flag.BoolVar(&opts.uslt, "uslt", false, "Also add plain lyrics (USLT)")
+	flag.Func("o", "Output path", func(path string) error {
+		if path == "" {
+			return errors.New("the path is empty")
+		}
+		opts.output = path
+		return nil
+	})
+	flag.BoolVar(&opts.inPlace, "in-place", false, "Update the MP3 itself")
 	flag.BoolVar(&export, "export", false, "Export the lyrics as LRC")
 	batch := flag.Bool("batch", false, "Add lyrics to every MP3 in a folder")
 	flag.BoolVar(&showVersion, "version", false, "Show version information")
@@ -160,6 +171,11 @@ func main() {
 		// Add SYLT lyrics to MP3 file
 		mp3File := args[0]
 		lyricsFile := args[1]
+
+		if opts.output != "" && opts.inPlace {
+			fmt.Fprintf(os.Stderr, "Error: -o and --in-place cannot be used together\n%s", helpHint)
+			os.Exit(1)
+		}
 
 		lang, err := normalizeLanguageCode(opts.lang)
 		if err != nil {

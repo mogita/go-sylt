@@ -349,8 +349,10 @@ func getOutputPath(inputPath string) string {
 
 // options are the command line options for adding lyrics.
 type options struct {
-	lang string
-	uslt bool
+	lang    string
+	uslt    bool
+	output  string // empty means the default path
+	inPlace bool
 }
 
 // processFiles handles the main logic
@@ -384,7 +386,10 @@ func processFiles(mp3File, lyricsFile string, opts options) error {
 	}
 
 	// Generate output path
-	outputPath := getOutputPath(mp3File)
+	outputPath, err := chooseOutputPath(mp3File, lyricsFile, opts)
+	if err != nil {
+		return err
+	}
 
 	src, err := os.Open(mp3File)
 	if err != nil {
@@ -414,7 +419,7 @@ func processFiles(mp3File, lyricsFile string, opts options) error {
 		return fmt.Errorf("failed to build ID3 tag: %v", err)
 	}
 
-	if err := writeOutput(outputPath, newTag, audio); err != nil {
+	if err := writeOutput(outputPath, newTag, audio, src); err != nil {
 		return fmt.Errorf("failed to write output MP3 file: %v", err)
 	}
 

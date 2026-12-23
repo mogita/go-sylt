@@ -17,6 +17,7 @@
 - Can also write plain lyrics (USLT) for players that ignore SYLT
 - Export the lyrics from an MP3 file to a new LRC file
 - Batch mode for a whole folder of songs
+- Choose another output path with `-o`, or update the MP3 itself with `--in-place`
 
 > Still, backing up originals is recommended.
 
@@ -149,6 +150,17 @@ Plain lyrics that the file already has in the same language are replaced, unless
 The tool creates a new MP3 file with the same name as the input file but with " - sylt" appended before the extension. For example:
 
 - Input: `song.mp3` → Output: `song - sylt.mp3`
+
+Use `-o` to choose another path, or `--in-place` to update the input file itself:
+
+```bash
+go-sylt -o tagged/song.mp3 song.mp3 lyrics.lrc
+go-sylt --in-place song.mp3 lyrics.lrc
+```
+
+With `-o`, an existing file is replaced, and the folder must already exist.
+
+`--in-place` writes a new file first and then replaces the input file with it. If anything fails, the input file stays unchanged. Other hard links to it keep the old content, and extra file data such as Finder tags is lost.
 
 ## Encoding
 
