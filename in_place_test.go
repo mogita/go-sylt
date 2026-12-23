@@ -116,6 +116,9 @@ func TestOutputPath_PipeInput(t *testing.T) {
 	pipe := filepath.Join(dir, "pipe.mp3")
 	outputPathFIFO(t, pipe)
 
+	if _, err := inPlaceTarget(filepath.Join(dir, "missing.mp3")); err == nil {
+		t.Error("in place: no error for a missing file")
+	}
 	// This must fail without opening the pipe, which would wait for a writer.
 	if _, err := inPlaceTarget(pipe); err == nil || !strings.Contains(err.Error(), "not a regular file") {
 		t.Errorf("in place: error = %v, want it to contain %q", err, "not a regular file")
@@ -299,6 +302,58 @@ func TestInPlace_Unfinished(t *testing.T) {
 		checkContent(t, mp3Path, testAudio)
 		checkContent(t, tmpPath, content)
 	}
+}
+
+// outputPathCommand returns a command that updates the MP3 file in place.
+func outputPathCommand(mp3Path, lrcPath string) *exec.Cmd {
+	cmd := exec.Command(os.Args[0], "--lang", "eng", "--in-place", mp3Path, lrcPath)
+	cmd.Env = append(os.Environ(), "GO_SYLT_TEST_MAIN=1")
+	return cmd
+}
+
+func TestInPlace_Interrupt(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows cannot send an interrupt to one process")
+	}
+	mp3Path, lrcPath := writeTestInput(t, testAudio+strings.Repeat("audio", 4<<20))
+	want := outputPathResult(t, mp3Path, lrcPath)
+	cmd := outputPathCommand(mp3Path, lrcPath)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); {
+		if _, err := os.Stat(mp3Path + ".go-sylt.tmp"); err == nil {
+			break
+		}
+	}
+	_ = cmd.Process.Signal(os.Interrupt) // it fails if the command is already done
+	_ = cmd.Wait()                       // the exit code is checked below
+	if code := cmd.ProcessState.ExitCode(); code != 130 && code != 0 {
+		t.Errorf("exit code = %d, want 130, or 0 if the signal came too late", code)
+	}
+	if got, err := os.ReadFile(mp3Path); err != nil || string(got) != want {
+		t.Errorf("the update is not complete: %d bytes (error: %v), want %d", len(got), err, len(want))
+	}
+	checkDir(t, filepath.Dir(mp3Path), "song.lrc", "song.mp3")
+}
+
+func TestInPlace_WriteFails(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs ulimit")
+	}
+	mp3Path, lrcPath := writeTestInput(t, testAudio+strings.Repeat("a", 5000))
+	cmd := outputPathCommand(mp3Path, lrcPath)
+	// The limit makes the write stop after the first 512 or 1024 bytes.
+	cmd.Args = append([]string{"sh", "-c", `ulimit -f 1 && exec "$0" "$@"`}, cmd.Args...)
+	var err error
+	if cmd.Path, err = exec.LookPath("sh"); err != nil {
+		t.Skip("needs sh")
+	}
+	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "failed to write "+mp3Path+".go-sylt.tmp") {
+		t.Errorf("error = %v, output = %q", err, out)
+	}
+	checkContent(t, mp3Path, testAudio+strings.Repeat("a", 5000))
+	checkDir(t, filepath.Dir(mp3Path), "song.lrc", "song.mp3")
 }
 
 func TestWriteComplete(t *testing.T) {
