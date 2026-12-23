@@ -192,6 +192,39 @@ func TestProcessFiles_ReplacesSYLT(t *testing.T) {
 	}
 }
 
+func TestReadSYLT_UnreadableFrames(t *testing.T) {
+	const (
+		lyrics      = "Language: eng\n[00:01.000] Hello\n"
+		timeWarning = "unsupported timestamp format: 0x01\n"
+		typeWarning = "unsupported content type: 0x05\n"
+		noneRead    = "Error: no SYLT frame in the MP3 file can be read\n"
+	)
+	mpegTime := strings.Replace(testSYLTFrame, "eng\x02", "eng\x01", 1)
+	chords := strings.Replace(testSYLTFrame, "eng\x02\x01", "eng\x02\x05", 1)
+	tests := []struct {
+		name       string
+		frames     string
+		wantStdout string
+		wantStderr string
+		wantCode   int
+	}{
+		{"none can be read", mpegTime + chords, "", "Warning: skipped SYLT frame 1: " + timeWarning + "Warning: skipped SYLT frame 2: " + typeWarning + noneRead, 1},
+		{"first cannot be read", mpegTime + testSYLTFrame, lyrics, "Warning: skipped SYLT frame 1: " + timeWarning, 0},
+		{"second cannot be read", testSYLTFrame + chords + testSYLTFrame, lyrics + "\n" + lyrics, "Warning: skipped SYLT frame 2: " + typeWarning, 0},
+		{"all can be read", testSYLTFrame, lyrics, "", 0},
+		{"no frame", "", "", "Error: no SYLT frames found in MP3 file\n", 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mp3Path, _ := writeTestInput(t, makeTag(4, 0, tt.frames)+testAudio)
+			stdout, stderr, code := runCLI(t, mp3Path)
+			if stdout != tt.wantStdout || stderr != tt.wantStderr || code != tt.wantCode {
+				t.Errorf("got %q, %q, %d\nwant %q, %q, %d", stdout, stderr, code, tt.wantStdout, tt.wantStderr, tt.wantCode)
+			}
+		})
+	}
+}
+
 func TestReadSYLT_AfterMalformedFrame(t *testing.T) {
 	for _, frame := range []string{
 		"COMM\x00\x00\x00\x04\x00\x00\x03eng",

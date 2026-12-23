@@ -614,7 +614,7 @@ func decodeUTF16(data []byte, order binary.ByteOrder) (string, error) {
 	return string(utf16.Decode(units)), nil
 }
 
-// readSYLT reads SYLT frames from an MP3 file
+// readSYLT shows the SYLT frames of an MP3 file. It returns an error if none of them can be read.
 func readSYLT(mp3File string) error {
 	// Check if file exists
 	if _, err := os.Stat(mp3File); os.IsNotExist(err) {
@@ -640,19 +640,24 @@ func readSYLT(mp3File string) error {
 	}
 
 	// Process each SYLT frame
+	shown := 0
 	for i, frame := range syltFrames {
 		if unknownFrame, ok := frame.(id3v2.UnknownFrame); ok {
 			entries, lang, err := parseSYLTFrame(unknownFrame.Body)
 			if err != nil {
-				fmt.Printf("Error parsing SYLT frame %d: %v\n", i+1, err)
+				fmt.Fprintf(os.Stderr, "Warning: skipped SYLT frame %d: %v\n", i+1, err)
 				continue
 			}
 
-			if i > 0 {
+			if shown > 0 {
 				fmt.Println() // Add blank line between multiple frames
 			}
 			displaySYLT(entries, lang)
+			shown++
 		}
+	}
+	if shown == 0 {
+		return fmt.Errorf("no SYLT frame in the MP3 file can be read")
 	}
 
 	return nil
