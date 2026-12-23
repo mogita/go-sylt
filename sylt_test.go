@@ -343,6 +343,90 @@ continues here`,
 			want:    nil,
 			wantErr: true,
 		},
+		{
+			name: "SRT tags are removed",
+			content: `1
+00:00:01,000 --> 00:00:02,000
+<i>One</i>
+
+2
+00:00:02,000 --> 00:00:03,000
+<B>Two</B> <u>three</u> <s>four</s> <font color="#ff0000" size="3">five</font>
+
+3
+00:00:03,000 --> 00:00:04,000
+One <i> two </i> <b> three </b>`,
+			want: []LyricEntry{
+				{Text: "One", Ms: 1000},
+				{Text: "Two three four five", Ms: 2000},
+				{Text: "One two three", Ms: 3000},
+			},
+		},
+		{
+			name: "SRT text that is not markup is kept",
+			content: `1
+00:00:01,000 --> 00:00:02,000
+<i>I <3 you</i>
+
+2
+00:00:02,000 --> 00:00:03,000
+<b>a < b > c</b>
+
+3
+00:00:03,000 --> 00:00:04,000
+<u>Rock &amp; roll</u>
+
+4
+00:00:04,000 --> 00:00:05,000
+<s><sigh> <b and i> wide  gap</s>`,
+			want: []LyricEntry{
+				{Text: "I <3 you", Ms: 1000},
+				{Text: "a < b > c", Ms: 2000},
+				{Text: "Rock &amp; roll", Ms: 3000},
+				{Text: "<sigh> <b and i> wide  gap", Ms: 4000},
+			},
+		},
+		{
+			name: "SRT with CRLF line endings",
+			content: "1\r\n00:00:01,000 --> 00:00:02,000\r\nLine one\r\ncontinues here\r\n\r\n" +
+				"2\r\n00:00:02,000 --> 00:00:03,000\r\n<i>\r\nLine <font\r\ncolor=\"red\">two</font>\r\n</i>\r\n",
+			want: []LyricEntry{
+				{Text: "Line one continues here", Ms: 1000},
+				{Text: "Line two", Ms: 2000},
+			},
+		},
+		{
+			name: "SRT cue with only markup is skipped",
+			content: `1
+00:00:01,000 --> 00:00:02,000
+<i> </i>
+
+2
+00:00:02,000 --> 00:00:03,000
+Line two`,
+			want: []LyricEntry{
+				{Text: "Line two", Ms: 2000},
+			},
+		},
+		{
+			name: "SRT timestamps with a dot or one hour digit",
+			content: `1
+00:00:03.000 --> 00:00:04.000
+Dot
+
+2
+0:00:05,000 --> 0:00:06,000
+One digit
+
+3
+1:00:07.250 --> 01:00:08,000
+Both`,
+			want: []LyricEntry{
+				{Text: "Dot", Ms: 3000},
+				{Text: "One digit", Ms: 5000},
+				{Text: "Both", Ms: 3607250},
+			},
+		},
 	}
 
 	for _, tt := range tests {
@@ -449,6 +533,73 @@ followup line`,
 			},
 			wantErr: false,
 		},
+		{
+			name: "VTT tags are removed",
+			content: `WEBVTT
+
+00:01.000 --> 00:02.000
+<v Bob>Rock &amp; <b>roll</b>
+
+00:02.000 --> 00:03.000
+<v.first Bob>One</v> <c.loud.red>two</c> <I>three</I> <u>four</u> <lang en-GB>five</lang>
+
+00:03.000 --> 00:04.000
+<ruby>One<rt> two</rt></ruby>
+
+00:04.000 --> 00:05.000
+<00:00:04.000><c> One</c> <00:04.500><c> two</c>`,
+			want: []LyricEntry{
+				{Text: "Rock & roll", Ms: 1000},
+				{Text: "One two three four five", Ms: 2000},
+				{Text: "One two", Ms: 3000},
+				{Text: "One two", Ms: 4000},
+			},
+		},
+		{
+			name: "VTT text that is not markup is kept",
+			content: `WEBVTT
+
+00:01.000 --> 00:02.000
+<i>I <3 you</i>
+
+00:02.000 --> 00:03.000
+<b>a < b > c</b>
+
+00:03.000 --> 00:04.000
+&lt;i&gt;R&B&lt;/i&gt;
+
+00:04.000 --> 00:05.000
+<c><chorus> wide  gap</c>`,
+			want: []LyricEntry{
+				{Text: "I <3 you", Ms: 1000},
+				{Text: "a < b > c", Ms: 2000},
+				{Text: "<i>R&B</i>", Ms: 3000},
+				{Text: "<chorus> wide  gap", Ms: 4000},
+			},
+		},
+		{
+			name:    "VTT with CRLF line endings and a tag over two lines",
+			content: "WEBVTT\r\n\r\n00:01.000 --> 00:02.000\r\n<v\r\nBob>Line one\r\ncontinues here</v>\r\n",
+			want: []LyricEntry{
+				{Text: "Line one continues here", Ms: 1000},
+			},
+		},
+		{
+			name: "VTT cue with only markup is skipped",
+			content: `WEBVTT
+
+00:01.000 --> 00:02.000
+<v Bob> </v>
+
+00:02.000 --> 00:03.000
+<i>&nbsp;</i>
+
+00:03.000 --> 00:04.000
+Line three`,
+			want: []LyricEntry{
+				{Text: "Line three", Ms: 3000},
+			},
+		},
 	}
 
 	for _, tt := range tests {
@@ -483,6 +634,61 @@ func TestParseLyrics(t *testing.T) {
 			_, err := parseLyrics(tt.content, tt.filename)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("parseLyrics() error = %v, wantErr %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestParseLyricsSortsByTimestamp(t *testing.T) {
+	// Short slices stay in order even with an unstable sort, so this case needs many equal entries.
+	equalContent := "[00:20.00]Last\n"
+	var equalWant []LyricEntry
+	for _, r := range "abcdefghijklmnopqrstuvwxyz" {
+		equalContent += "[00:10.00]" + string(r) + "\n"
+		equalWant = append(equalWant, LyricEntry{Text: string(r), Ms: 10000})
+	}
+	equalWant = append(equalWant, LyricEntry{Text: "Last", Ms: 20000})
+
+	tests := []struct {
+		name     string
+		content  string
+		filename string
+		want     []LyricEntry
+	}{
+		{
+			name:     "LRC repeated timestamps",
+			content:  "[00:10.00][00:50.00]Chorus\n[00:20.00]Verse",
+			filename: "test.lrc",
+			want:     []LyricEntry{{Text: "Chorus", Ms: 10000}, {Text: "Verse", Ms: 20000}, {Text: "Chorus", Ms: 50000}},
+		},
+		{
+			name:     "SRT cues out of order",
+			content:  "1\n00:00:20,000 --> 00:00:25,000\nSecond\n\n2\n00:00:10,000 --> 00:00:15,000\nFirst",
+			filename: "test.srt",
+			want:     []LyricEntry{{Text: "First", Ms: 10000}, {Text: "Second", Ms: 20000}},
+		},
+		{
+			name:     "VTT cues out of order",
+			content:  "WEBVTT\n\n00:20.000 --> 00:25.000\nSecond\n\n00:10.000 --> 00:15.000\nFirst",
+			filename: "test.vtt",
+			want:     []LyricEntry{{Text: "First", Ms: 10000}, {Text: "Second", Ms: 20000}},
+		},
+		{
+			name:     "equal timestamps keep file order",
+			content:  equalContent,
+			filename: "test.lrc",
+			want:     equalWant,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := parseLyrics(tt.content, tt.filename)
+			if err != nil {
+				t.Fatalf("parseLyrics() error = %v", err)
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("parseLyrics() = %v, want %v", got, tt.want)
 			}
 		})
 	}
@@ -612,6 +818,101 @@ func TestParseSYLTFrame(t *testing.T) {
 	}
 }
 
+func TestParseSYLTFrame_UTF16(t *testing.T) {
+	const ts = "\x00\x00\x03\xE8" // 1000 ms
+	tests := []struct {
+		name  string
+		frame string
+		want  string
+	}{
+		{
+			name:  "descriptor and emoji, BOM LE",
+			frame: "\x01eng\x02\x01" + "\xFF\xFEL\x00y\x00\x00\x00" + "\xFF\xFEH\x00\x3D\xD8\x25\xDD\x00\x00" + ts,
+			want:  "H\U0001F525",
+		},
+		{
+			// U+0100 ends in a zero byte, so the next character completes a misaligned pair.
+			name:  "descriptor and emoji, BOM BE",
+			frame: "\x01eng\x02\x01" + "\xFE\xFF\x01\x00\x00y\x00\x00" + "\xFE\xFF\x00H\xD8\x3D\xDD\x25\x00\x00" + ts,
+			want:  "H\U0001F525",
+		},
+		{
+			name:  "descriptor and emoji, UTF-16BE",
+			frame: "\x02eng\x02\x01" + "\x01\x00\x00y\x00\x00" + "\x00H\xD8\x3D\xDD\x25\x00\x00" + ts,
+			want:  "H\U0001F525",
+		},
+		{
+			name:  "no BOM falls back to LE",
+			frame: "\x01eng\x02\x01" + "L\x00y\x00\x00\x00" + "H\x00i\x00\x00\x00" + ts,
+			want:  "Hi",
+		},
+		{
+			name:  "BOM BE only on descriptor",
+			frame: "\x01eng\x02\x01" + "\xFE\xFF\x00\x00" + "\x00H\x00i\x00\x00" + ts,
+			want:  "Hi",
+		},
+		{
+			name:  "text BOM wins over descriptor BOM",
+			frame: "\x01eng\x02\x01" + "\xFE\xFF\x00\x00" + "\xFF\xFEH\x00i\x00\x00\x00" + ts,
+			want:  "Hi",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, _, err := parseSYLTFrame([]byte(tt.frame))
+			if err != nil {
+				t.Fatalf("parseSYLTFrame() error = %v", err)
+			}
+			if want := []LyricEntry{{Text: tt.want, Ms: 1000}}; !reflect.DeepEqual(got, want) {
+				t.Errorf("parseSYLTFrame() = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestParseSYLTFrame_Truncated(t *testing.T) {
+	const ts = "\x00\x00\x03\xE8" // 1000 ms
+	tests := []struct {
+		name       string
+		descriptor string
+		entry      string
+	}{
+		{"Latin1", "\x00eng\x02\x01Ly\x00", "Hi\x00" + ts},
+		{"UTF-16 with BOM", "\x01eng\x02\x01\xFF\xFEL\x00y\x00\x00\x00", "\xFF\xFEH\x00i\x00\x00\x00" + ts},
+		{"UTF-16BE", "\x02eng\x02\x01\x00L\x00y\x00\x00", "\x00H\x00i\x00\x00" + ts},
+		{"UTF-8", "\x03eng\x02\x01Ly\x00", "Hi\x00" + ts},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			frame := []byte(tt.descriptor + tt.entry + tt.entry)
+			for n := 0; n <= len(frame); n++ {
+				// The capacity limit turns any read past the end into a panic.
+				got, _, err := parseSYLTFrame(frame[:n:n])
+				if wantErr := n <= len(tt.descriptor); (err != nil) != wantErr {
+					t.Errorf("%d bytes: error = %v, wantErr %v", n, err, wantErr)
+				}
+				want := 0
+				if n > len(tt.descriptor) {
+					want = (n - len(tt.descriptor)) / len(tt.entry)
+				}
+				if len(got) != want {
+					t.Errorf("%d bytes: got %d entries, want %d", n, len(got), want)
+				}
+			}
+		})
+	}
+}
+
+func FuzzParseSYLTFrame(f *testing.F) {
+	f.Add(buildSYLT([]LyricEntry{{Text: "Hi", Ms: 1000}}, "eng"))
+	f.Add([]byte("\x01eng\x02\x01\xFE\xFF\x00L\x00\x00\x00H\x00i\x00\x00\x00\x00\x03\xE8"))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		_, _, _ = parseSYLTFrame(data[:len(data):len(data)])
+	})
+}
+
 func TestDecodeText(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -660,6 +961,27 @@ func TestDecodeText(t *testing.T) {
 			data:     []byte{0xFE, 0xFF, 0x00, 0x48, 0x00, 0x69}, // BOM + "Hi" in UTF-16BE
 			encoding: 0x01,
 			want:     "Hi",
+			wantErr:  false,
+		},
+		{
+			name:     "UTF-16LE surrogate pair",
+			data:     []byte{0xFF, 0xFE, 0x3D, 0xD8, 0x25, 0xDD}, // U+1F525
+			encoding: 0x01,
+			want:     "\U0001F525",
+			wantErr:  false,
+		},
+		{
+			name:     "UTF-16BE surrogate pair",
+			data:     []byte{0xD8, 0x3D, 0xDD, 0x25}, // U+1F525
+			encoding: 0x02,
+			want:     "\U0001F525",
+			wantErr:  false,
+		},
+		{
+			name:     "UTF-16BE unpaired surrogate",
+			data:     []byte{0xD8, 0x3D, 0x00, 0x48}, // high surrogate + "H"
+			encoding: 0x02,
+			want:     "\uFFFDH",
 			wantErr:  false,
 		},
 		{
@@ -776,7 +1098,7 @@ func TestSkipDescriptor(t *testing.T) {
 			data:       []byte{0x48, 0x00, 0x65, 0x00, 0x00, 0x00, 0x57, 0x00},
 			pos:        0,
 			terminator: []byte{0x00, 0x00},
-			want:       5, // data is H\x00e\x00\x00\x00W\x00. Terminator \x00\x00 found at index 3. Returns 3+2=5
+			want:       6, // data is H\x00e\x00\x00\x00W\x00. Index 3 also has \x00\x00, but the aligned terminator is at index 4. Returns 4+2=6
 		},
 		{
 			name:       "Terminator not found",
@@ -831,6 +1153,15 @@ func TestReadEncodedText(t *testing.T) {
 			wantText: "Hi",
 			wantPos:  6,
 			wantErr:  false,
+		},
+		{
+			name:     "UTF-16 text without terminator, odd length",
+			data:     []byte{'H', 0x00, 'i'},
+			pos:      0,
+			encoding: 0x01,
+			wantText: "",
+			wantPos:  3,
+			wantErr:  true,
 		},
 		{
 			name:     "Text without terminator",
