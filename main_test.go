@@ -16,6 +16,8 @@ func TestMain(m *testing.M) {
 		main()
 		return
 	}
+	// With -race, every command that a test starts would wait for a second at its end.
+	_ = os.Setenv("GORACE", "atexit_sleep_ms=0")
 	os.Exit(m.Run())
 }
 
