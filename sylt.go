@@ -6,8 +6,10 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf16"
 
 	id3v2 "github.com/bogem/id3v2/v2"
 )
@@ -55,74 +57,99 @@ func normalizeLanguageCode(lang string) (string, error) {
 	return lower, nil
 }
 
-// parseLyrics detects format and parses lyrics file
+// parseLyrics detects format and parses lyrics file, sorted by timestamp as the ID3v2 spec asks of SYLT.
 func parseLyrics(content string, filename string) ([]LyricEntry, error) {
 	ext := strings.ToLower(filepath.Ext(filename))
 
+	var entries []LyricEntry
+	var err error
 	switch ext {
 	case ".lrc":
-		return parseLRC(content)
+		entries, err = parseLRC(content)
 	case ".srt":
-		return parseSRT(content)
+		entries, err = parseSRT(content)
 	case ".vtt":
-		return parseVTT(content)
+		entries, err = parseVTT(content)
 	default:
 		return nil, fmt.Errorf("unsupported file format: %s (supported: .lrc, .srt, .vtt)", ext)
 	}
+	if err != nil {
+		return nil, err
+	}
+
+	sort.SliceStable(entries, func(i, j int) bool { return entries[i].Ms < entries[j].Ms })
+	return entries, nil
 }
 
 // parseLRC parses LRC format. Lines may contain one or more leading
-// [mm:ss.xx] or [mm:ss.xxx] timestamps; each timestamp produces an entry
-// pointing at the same text.
+// timestamps such as [mm:ss], [mm:ss.xx] or [mm:ss:xx]; each timestamp
+// produces an entry pointing at the same text. Word marks such as
+// [mm:ss.xx] or <mm:ss.xx> are removed from the text. The [offset:ms] tag is
+// applied, and lines that cannot be parsed are reported on stderr.
 func parseLRC(content string) ([]LyricEntry, error) {
+	const timestamp = `(\d+):(\d{1,2})(?:[.:](\d{1,3}))?`
+	leadingRegex := regexp.MustCompile(`^\[` + timestamp + `\]`)
+	// Square brackets without a fraction, as in "at [12:30]", are lyric text.
+	marksRegex := regexp.MustCompile(`\s*(?:(?:\[\d+:\d{1,2}[.:]\d{1,3}\]|<` + timestamp + `>)\s*)+`)
+	offsetRegex := regexp.MustCompile(`(?i)\[\s*offset\s*:([^\]]*)\]`)
+	// Tag values may contain one level of brackets, as in [ti:Song [Live]].
+	metadataRegex := regexp.MustCompile(`^(?:\[\s*[A-Za-z#]\w*\s*:(?:[^\[\]]|\[[^\[\]]*\])*\]\s*)+$`)
+
+	lines := regexp.MustCompile(`\r\n?|\n`).Split(strings.TrimPrefix(content, "\ufeff"), -1)
+
+	// The offset applies to the whole file, so it must be known before any timestamp is converted.
+	var offset int64
+	for i, line := range lines {
+		m := offsetRegex.FindStringSubmatch(line)
+		if m == nil || strings.TrimSpace(m[1]) == "" || !metadataRegex.MatchString(strings.TrimSpace(line)) {
+			continue
+		}
+		value, err := strconv.ParseInt(strings.ReplaceAll(m[1], " ", ""), 10, 32)
+		if err != nil {
+			warnLRCLine(i + 1)
+			continue
+		}
+		offset = value
+	}
+
 	var entries []LyricEntry
-	tsRegex := regexp.MustCompile(`\[(\d{2}):(\d{2})\.(\d{2,3})\]`)
-
-	for _, line := range strings.Split(content, "\n") {
+	for i, line := range lines {
 		line = strings.TrimSpace(line)
-		if line == "" {
+		if line == "" || metadataRegex.MatchString(line) {
 			continue
 		}
 
-		matches := tsRegex.FindAllStringSubmatchIndex(line, -1)
-		if len(matches) == 0 {
-			continue
-		}
-
-		// Verify all matches form a contiguous prefix at the start of the line.
-		prefixEnd := 0
-		valid := true
-		for _, m := range matches {
-			if m[0] != prefixEnd {
-				valid = false
+		var starts []uint32
+		valid, hasFraction := true, false
+		for {
+			m := leadingRegex.FindStringSubmatch(line)
+			// After a timestamp with a fraction, one without it is lyric text, as in "[00:12.00][3:16] John".
+			if m == nil || hasFraction && m[3] == "" {
 				break
 			}
-			prefixEnd = m[1]
-		}
-		if !valid {
-			continue
-		}
-
-		text := strings.TrimSpace(line[prefixEnd:])
-		if text == "" {
-			continue
+			hasFraction = hasFraction || m[3] != ""
+			ms, ok := lrcMilliseconds(m[1], m[2], m[3], offset)
+			valid = valid && ok
+			starts = append(starts, ms)
+			line = strings.TrimSpace(line[len(m[0]):])
 		}
 
-		for _, m := range matches {
-			minutes, _ := strconv.Atoi(line[m[2]:m[3]])
-			seconds, _ := strconv.Atoi(line[m[4]:m[5]])
-			fracStr := line[m[6]:m[7]]
-
-			var milliseconds int
-			if len(fracStr) == 2 {
-				milliseconds, _ = strconv.Atoi(fracStr)
-				milliseconds *= 10
-			} else {
-				milliseconds, _ = strconv.Atoi(fracStr)
+		text := strings.TrimSpace(marksRegex.ReplaceAllStringFunc(line, func(marks string) string {
+			if strings.ContainsAny(marks, " \t") {
+				return " "
 			}
+			return ""
+		}))
+		if len(starts) > 0 && text == "" {
+			continue
+		}
+		if len(starts) == 0 || !valid {
+			warnLRCLine(i + 1)
+			continue
+		}
 
-			totalMs := uint32((minutes*60+seconds)*1000 + milliseconds)
-			entries = append(entries, LyricEntry{Text: text, Ms: totalMs})
+		for _, ms := range starts {
+			entries = append(entries, LyricEntry{Text: text, Ms: ms})
 		}
 	}
 
@@ -132,13 +159,35 @@ func parseLRC(content string) ([]LyricEntry, error) {
 	return entries, nil
 }
 
+// lrcMilliseconds converts the digits of an LRC timestamp to milliseconds.
+// A positive offset makes lyrics appear sooner. The result is clamped at 0;
+// ok is false if it does not fit in a uint32.
+func lrcMilliseconds(minutes, seconds, fraction string, offset int64) (ms uint32, ok bool) {
+	m, err := strconv.ParseInt(minutes, 10, 32)
+	if err != nil {
+		return 0, false
+	}
+	s, _ := strconv.ParseInt(seconds, 10, 64)
+	f, _ := strconv.ParseInt((fraction + "000")[:3], 10, 64)
+
+	total := max((m*60+s)*1000+f-offset, 0)
+	if total > 1<<32-1 {
+		return 0, false
+	}
+	return uint32(total), true
+}
+
+func warnLRCLine(number int) {
+	fmt.Fprintf(os.Stderr, "Warning: failed to parse LRC line %d\n", number)
+}
+
 // parseSRT parses SRT subtitle format
 func parseSRT(content string) ([]LyricEntry, error) {
 	var entries []LyricEntry
 
 	// Split content into blocks separated by double newlines
 	blocks := regexp.MustCompile(`\n\s*\n`).Split(content, -1)
-	timeRegex := regexp.MustCompile(`(\d{2}):(\d{2}):(\d{2}),(\d{3})\s*-->\s*\d{2}:\d{2}:\d{2},\d{3}`)
+	timeRegex := regexp.MustCompile(`(\d{1,2}):(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*\d{1,2}:\d{2}:\d{2}[,.]\d{3}`)
 
 	for _, block := range blocks {
 		lines := strings.Split(strings.TrimSpace(block), "\n")
@@ -166,7 +215,7 @@ func parseSRT(content string) ([]LyricEntry, error) {
 		seconds, _ := strconv.Atoi(timeMatch[3])
 		milliseconds, _ := strconv.Atoi(timeMatch[4])
 
-		text := strings.TrimSpace(strings.Join(textLines, " "))
+		text := cleanSRTText(textLines)
 		if text == "" {
 			continue
 		}
@@ -231,6 +280,7 @@ func parseVTT(content string) ([]LyricEntry, error) {
 		}
 		i = j // skip past consumed text lines so they aren't re-scanned
 
+		text = cleanVTTText(text)
 		if text == "" {
 			continue
 		}
@@ -286,6 +336,9 @@ func processFiles(mp3File, lyricsFile, lang string) error {
 	if _, err := os.Stat(mp3File); os.IsNotExist(err) {
 		return fmt.Errorf("MP3 file not found: %s", mp3File)
 	}
+	if err := checkMP3Input(mp3File); err != nil {
+		return err
+	}
 	if _, err := os.Stat(lyricsFile); os.IsNotExist(err) {
 		return fmt.Errorf("lyrics file not found: %s", lyricsFile)
 	}
@@ -296,8 +349,13 @@ func processFiles(mp3File, lyricsFile, lang string) error {
 		return fmt.Errorf("failed to read lyrics file: %v", err)
 	}
 
+	text, err := decodeLyrics(content)
+	if err != nil {
+		return fmt.Errorf("failed to decode lyrics file %s: %v", lyricsFile, err)
+	}
+
 	// Parse lyrics
-	entries, err := parseLyrics(string(content), lyricsFile)
+	entries, err := parseLyrics(text, lyricsFile)
 	if err != nil {
 		return fmt.Errorf("failed to parse lyrics: %v", err)
 	}
@@ -370,8 +428,14 @@ func parseSYLTFrame(frameData []byte) ([]LyricEntry, string, error) {
 	// Parse synchronized text entries
 	var entries []LyricEntry
 	for pos < len(frameData) {
+		// Some writers put a BOM only on the descriptor, so its byte order applies to text without one.
+		textEncoding := encoding
+		if encoding == encodingUTF16BOM && bomByteOrder(frameData[6:]) == binary.BigEndian && bomByteOrder(frameData[pos:]) == nil {
+			textEncoding = encodingUTF16BE
+		}
+
 		// Read text based on encoding
-		text, newPos, err := readEncodedText(frameData, pos, encoding)
+		text, newPos, err := readEncodedText(frameData, pos, textEncoding)
 		if err != nil {
 			break
 		}
@@ -408,72 +472,37 @@ func getTextTerminator(encoding byte) []byte {
 	}
 }
 
+// findTerminator returns the start and end offsets of the first terminator at
+// or after pos. Both are len(data) if there is none.
+func findTerminator(data []byte, pos int, terminator []byte) (start, end int) {
+	// For UTF-16, we need to advance by 2 bytes at a time to maintain alignment
+	step := len(terminator)
+	for ; pos+step <= len(data); pos += step {
+		if string(data[pos:pos+step]) == string(terminator) {
+			return pos, pos + step
+		}
+	}
+	return len(data), len(data)
+}
+
 // skipDescriptor skips the content descriptor field
 func skipDescriptor(data []byte, pos int, terminator []byte) int {
-	for pos < len(data) {
-		if pos+len(terminator) <= len(data) {
-			match := true
-			for i, b := range terminator {
-				if data[pos+i] != b {
-					match = false
-					break
-				}
-			}
-			if match {
-				return pos + len(terminator)
-			}
-		}
-		pos++
-	}
-	return pos
+	_, end := findTerminator(data, pos, terminator)
+	return end
 }
 
 // readEncodedText reads text based on the specified encoding
 func readEncodedText(data []byte, pos int, encoding byte) (string, int, error) {
-	terminator := getTextTerminator(encoding)
-
-	// Find the end of the text
-	textStart := pos
-
-	// For UTF-16, we need to advance by 2 bytes at a time to maintain alignment
-	step := 1
-	if encoding == encodingUTF16BOM || encoding == encodingUTF16BE {
-		step = 2
+	if pos >= len(data) {
+		return "", pos, fmt.Errorf("no text found")
 	}
 
-	for pos < len(data) {
-		if pos+len(terminator) <= len(data) {
-			match := true
-			for i, b := range terminator {
-				if data[pos+i] != b {
-					match = false
-					break
-				}
-			}
-			if match {
-				// Found terminator
-				textBytes := data[textStart:pos]
-				text, err := decodeText(textBytes, encoding)
-				if err != nil {
-					return "", pos, err
-				}
-				return text, pos + len(terminator), nil
-			}
-		}
-		pos += step
+	textEnd, next := findTerminator(data, pos, getTextTerminator(encoding))
+	text, err := decodeText(data[pos:textEnd], encoding)
+	if err != nil {
+		return "", textEnd, err
 	}
-
-	// No terminator found, read to end
-	if pos > textStart {
-		textBytes := data[textStart:pos]
-		text, err := decodeText(textBytes, encoding)
-		if err != nil {
-			return "", pos, err
-		}
-		return text, pos, nil
-	}
-
-	return "", pos, fmt.Errorf("no text found")
+	return text, next, nil
 }
 
 // decodeText decodes text bytes according to the specified encoding
@@ -487,25 +516,14 @@ func decodeText(data []byte, encoding byte) (string, error) {
 		}
 		return string(runes), nil
 	case encodingUTF16BOM: // UTF-16 with BOM
-		if len(data) == 0 {
-			return "", nil
-		}
-		if len(data) < 2 {
-			return "", fmt.Errorf("UTF-16 data too short")
-		}
 		// Check for BOM and decode accordingly
-		if len(data) >= 2 && data[0] == 0xFF && data[1] == 0xFE {
-			// Little endian BOM
-			return decodeUTF16LE(data[2:])
-		} else if len(data) >= 2 && data[0] == 0xFE && data[1] == 0xFF {
-			// Big endian BOM
-			return decodeUTF16BE(data[2:])
-		} else {
-			// No BOM, assume little endian (common default)
-			return decodeUTF16LE(data)
+		if order := bomByteOrder(data); order != nil {
+			return decodeUTF16(data[2:], order)
 		}
+		// No BOM, assume little endian (common default)
+		return decodeUTF16(data, binary.LittleEndian)
 	case encodingUTF16BE: // UTF-16BE without BOM
-		return decodeUTF16BE(data)
+		return decodeUTF16(data, binary.BigEndian)
 	case encodingUTF8: // UTF-8
 		return string(data), nil
 	default:
@@ -513,42 +531,31 @@ func decodeText(data []byte, encoding byte) (string, error) {
 	}
 }
 
-// decodeUTF16LE decodes UTF-16 little endian bytes
-func decodeUTF16LE(data []byte) (string, error) {
-	if len(data) == 0 {
-		return "", nil
+// bomByteOrder returns the byte order given by a leading UTF-16 BOM, or nil if there is none
+func bomByteOrder(data []byte) binary.ByteOrder {
+	if len(data) < 2 {
+		return nil
 	}
-	if len(data)%2 != 0 {
-		return "", fmt.Errorf("invalid UTF-16LE data length")
+	switch binary.BigEndian.Uint16(data) {
+	case 0xFEFF:
+		return binary.BigEndian
+	case 0xFFFE:
+		return binary.LittleEndian
 	}
-
-	runes := make([]rune, 0, len(data)/2)
-	for i := 0; i < len(data); i += 2 {
-		r := rune(data[i]) | rune(data[i+1])<<8
-		if r != 0 { // Skip null characters
-			runes = append(runes, r)
-		}
-	}
-	return string(runes), nil
+	return nil
 }
 
-// decodeUTF16BE decodes UTF-16 big endian bytes
-func decodeUTF16BE(data []byte) (string, error) {
-	if len(data) == 0 {
-		return "", nil
-	}
+// decodeUTF16 decodes UTF-16 bytes without a BOM in the given byte order
+func decodeUTF16(data []byte, order binary.ByteOrder) (string, error) {
 	if len(data)%2 != 0 {
-		return "", fmt.Errorf("invalid UTF-16BE data length")
+		return "", fmt.Errorf("invalid UTF-16 data length")
 	}
 
-	runes := make([]rune, 0, len(data)/2)
-	for i := 0; i < len(data); i += 2 {
-		r := rune(data[i])<<8 | rune(data[i+1])
-		if r != 0 { // Skip null characters
-			runes = append(runes, r)
-		}
+	units := make([]uint16, len(data)/2)
+	for i := range units {
+		units[i] = order.Uint16(data[2*i:])
 	}
-	return string(runes), nil
+	return string(utf16.Decode(units)), nil
 }
 
 // readSYLT reads SYLT frames from an MP3 file
