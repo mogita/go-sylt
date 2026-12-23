@@ -93,6 +93,10 @@ func TestProcessFiles_PreservesTag(t *testing.T) {
 			"COMM\x00\x00\x00\x08\x00\x00\x03eng\x00one" + "COMM\x00\x00\x00\x08\x00\x00\x03eng\x00two"},
 		{"existing SYLT", makeTag(4, 0, testSYLTFrame+title), 4, 0, testSYLTFrame + title},
 		{"empty frames", makeTag(3, 0, title+"TENC\x00\x00\x00\x00\x00\x00"+artist+"TCOP\x00\x00\x00\x00\x00\x00"), 3, 0, title + artist},
+		{"stray data after the padding", makeTag(3, 0, title+artist+pad+"junk"+pad), 3, 0, title + artist},
+		{"v2.4 plain size before padding with stray data", makeTag(4, 0, "TALB\x00\x00\x01\x00\x00\x00\x03"+strings.Repeat("b", 255)+pad+"junk"), 4, 0,
+			"TALB\x00\x00\x02\x00\x00\x00\x03" + strings.Repeat("b", 255)},
+		{"only padding with stray data", makeTag(4, 0, pad+"junk"), 4, 0, ""},
 		{"other flags", makeTag(4, 0x20, "TIT2\x00\x00\x00\x07\x40\x40\x80\x03Title"), 4, 0x20, "TIT2\x00\x00\x00\x07\x40\x40\x80\x03Title"},
 		{"ID3v2.2 frame id", makeTag(3, 0, "TT2\x00\x00\x00\x00\x06\x00\x00\x03Title"+"TP1 \x00\x00\x00\x07\x00\x00\x03Artist"), 3, 0,
 			"TT2\x00\x00\x00\x00\x06\x00\x00\x03Title" + "TP1 \x00\x00\x00\x07\x00\x00\x03Artist"},
@@ -126,6 +130,26 @@ func TestProcessFiles_PreservesTag(t *testing.T) {
 	}
 }
 
+func TestReadSYLT_AfterMalformedFrame(t *testing.T) {
+	for _, frame := range []string{
+		"COMM\x00\x00\x00\x04\x00\x00\x03eng",
+		"USLT\x00\x00\x00\x04\x00\x00\x03eng",
+		"TXXX\x00\x00\x00\x04\x00\x00\x03abc",
+		"UFID\x00\x00\x00\x03\x00\x00abc",
+		"APIC\x00\x00\x00\x0a\x00\x00\x03image/png",
+	} {
+		t.Run(frame[:4], func(t *testing.T) {
+			mp3Path, lrcPath := writeTestInput(t, makeTag(4, 0, frame)+testAudio)
+			if err := processFiles(mp3Path, lrcPath, "eng"); err != nil {
+				t.Fatalf("processFiles: %v", err)
+			}
+			if err := readSYLT(getOutputPath(mp3Path)); err != nil {
+				t.Errorf("readSYLT: %v", err)
+			}
+		})
+	}
+}
+
 func TestProcessFiles_RejectsBadTag(t *testing.T) {
 	const title = "TIT2\x00\x00\x00\x06\x00\x00\x03Title"
 
@@ -146,6 +170,7 @@ func TestProcessFiles_RejectsBadTag(t *testing.T) {
 		{"invalid frame id", makeTag(4, 0, title+"tpe1\x00\x00\x00\x02\x00\x00\x03A"), "invalid ID3 frame"},
 		{"truncated frame header", makeTag(4, 0, title+"TPE1\x00\x00"), "invalid ID3 frame"},
 		{"frame after padding", makeTag(4, 0, title+strings.Repeat("\x00", 20)+title), "invalid ID3 frame"},
+		{"stray data without padding", makeTag(4, 0, title+"\x00\x00junk"+strings.Repeat("\x00", 20)), "invalid ID3 frame"},
 		{"v2.3 extended header larger than tag", makeTag(3, 0x40, "\x00\x00\x01\x00\x00\x00"+title), "invalid ID3 extended header size"},
 		{"v2.4 extended header size is not synchsafe", makeTag(4, 0x40, "\x00\x00\x00\x86\x01\x00"+title), "invalid ID3 extended header size"},
 		{"truncated extended header", makeTag(4, 0x40, "\x00\x00"), "extended header is truncated"},

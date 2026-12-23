@@ -559,7 +559,8 @@ func readSYLT(mp3File string) error {
 	}
 
 	// Open MP3 file
-	tag, err := id3v2.Open(mp3File, id3v2.Options{Parse: true})
+	// The library stops at the first frame it cannot parse, so it must skip all frames other than SYLT.
+	tag, err := id3v2.Open(mp3File, id3v2.Options{Parse: true, ParseFrames: []string{"SYLT"}})
 	if err != nil {
 		return fmt.Errorf("failed to open MP3 file: %v", err)
 	}

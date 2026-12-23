@@ -22,6 +22,9 @@ const (
 	frameFlagUnsync byte = 0x02 // second flag byte, ID3v2.4 only
 )
 
+// blankHeader is what stands in place of a frame header where the padding starts.
+var blankHeader = make([]byte, id3HeaderSize)
+
 // id3Tag is an existing tag, reduced to what the new tag keeps of it.
 type id3Tag struct {
 	version byte   // 3 or 4
@@ -145,11 +148,15 @@ func skipExtendedHeader(body []byte, version byte) ([]byte, error) {
 	return body[size:], nil
 }
 
-// normalizeFrames copies all frames of a tag body without empty frames and the padding. For ID3v2.4 it also decodes unsynchronised frames and makes all sizes synchsafe. It fails if any part of body is neither a frame nor padding.
+// normalizeFrames copies all frames of a tag body without empty frames and the padding. For ID3v2.4 it also decodes unsynchronised frames and makes all sizes synchsafe. Stray data after the padding is dropped. It fails if any other part of body is not a frame.
 func normalizeFrames(body []byte, version byte, unsync bool) ([]byte, error) {
 	paddingStart := len(bytes.TrimRight(body, "\x00"))
 	var frames []byte
 	for pos := 0; pos < paddingStart; {
+		// Some readers, such as ffmpeg, still find a whole frame behind the padding, so that is not stray data.
+		if bytes.HasPrefix(body[pos:], blankHeader) && !plausibleFrame(bytes.TrimLeft(body[pos:], "\x00")) {
+			break
+		}
 		size, ok := frameSize(body, pos, paddingStart, version)
 		if !ok {
 			return nil, fmt.Errorf("invalid ID3 frame at or after byte %d of the tag", pos)
@@ -183,13 +190,15 @@ func frameSize(body []byte, pos, paddingStart int, version byte) (int, bool) {
 		candidates = []uint32{size, candidates[0]}
 	}
 	room := len(body) - pos - id3HeaderSize
-	for _, size := range candidates {
-		if uint64(size) > uint64(room) {
-			continue
-		}
-		next := pos + id3HeaderSize + int(size)
-		if next >= paddingStart || plausibleFrame(body[next:]) {
-			return int(size), true
+	// Padding with stray data behind it comes second, because zeros inside a frame look the same.
+	for _, endsAt := range []func(next int) bool{
+		func(next int) bool { return next >= paddingStart || plausibleFrame(body[next:]) },
+		func(next int) bool { return bytes.HasPrefix(body[next:], blankHeader) },
+	} {
+		for _, size := range candidates {
+			if uint64(size) <= uint64(room) && endsAt(pos+id3HeaderSize+int(size)) {
+				return int(size), true
+			}
 		}
 	}
 	return 0, false
