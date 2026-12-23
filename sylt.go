@@ -74,13 +74,14 @@ func parseLyrics(content string, filename string) ([]LyricEntry, error) {
 
 // parseLRC parses LRC format. Lines may contain one or more leading
 // timestamps such as [mm:ss], [mm:ss.xx] or [mm:ss:xx]; each timestamp
-// produces an entry pointing at the same text. Later timestamps are word
-// marks and are removed from the text. The [offset:ms] tag is applied, and
-// lines that cannot be parsed are reported on stderr.
+// produces an entry pointing at the same text. Word marks such as
+// [mm:ss.xx] or <mm:ss.xx> are removed from the text. The [offset:ms] tag is
+// applied, and lines that cannot be parsed are reported on stderr.
 func parseLRC(content string) ([]LyricEntry, error) {
 	const timestamp = `(\d+):(\d{1,2})(?:[.:](\d{1,3}))?`
 	leadingRegex := regexp.MustCompile(`^\[` + timestamp + `\]`)
-	marksRegex := regexp.MustCompile(`\s*(?:(?:\[` + timestamp + `\]|<` + timestamp + `>)\s*)+`)
+	// Square brackets without a fraction, as in "at [12:30]", are lyric text.
+	marksRegex := regexp.MustCompile(`\s*(?:(?:\[\d+:\d{1,2}[.:]\d{1,3}\]|<` + timestamp + `>)\s*)+`)
 	offsetRegex := regexp.MustCompile(`(?i)\[\s*offset\s*:([^\]]*)\]`)
 	// Tag values may contain one level of brackets, as in [ti:Song [Live]].
 	metadataRegex := regexp.MustCompile(`^(?:\[\s*[A-Za-z#]\w*\s*:(?:[^\[\]]|\[[^\[\]]*\])*\]\s*)+$`)
@@ -110,8 +111,14 @@ func parseLRC(content string) ([]LyricEntry, error) {
 		}
 
 		var starts []uint32
-		valid := true
-		for m := leadingRegex.FindStringSubmatch(line); m != nil; m = leadingRegex.FindStringSubmatch(line) {
+		valid, hasFraction := true, false
+		for {
+			m := leadingRegex.FindStringSubmatch(line)
+			// After a timestamp with a fraction, one without it is lyric text, as in "[00:12.00][3:16] John".
+			if m == nil || hasFraction && m[3] == "" {
+				break
+			}
+			hasFraction = hasFraction || m[3] != ""
 			ms, ok := lrcMilliseconds(m[1], m[2], m[3], offset)
 			valid = valid && ok
 			starts = append(starts, ms)

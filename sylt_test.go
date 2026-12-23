@@ -189,6 +189,21 @@ func TestParseLRC(t *testing.T) {
 			want:    []LyricEntry{{Text: "[Chorus] I <3 you <b>so</b>", Ms: 1000}},
 		},
 		{
+			name:    "bracketed time in the text",
+			content: "[00:01.00]Meet me at [12:30] tonight\n[00:02]Or at [1:15]",
+			want:    []LyricEntry{{Text: "Meet me at [12:30] tonight", Ms: 1000}, {Text: "Or at [1:15]", Ms: 2000}},
+		},
+		{
+			name:    "bracketed time at the start of the text",
+			content: `[00:12.00][00:15.00][3:16] John`,
+			want:    []LyricEntry{{Text: "[3:16] John", Ms: 12000}, {Text: "[3:16] John", Ms: 15000}},
+		},
+		{
+			name:    "repeated timestamps without fractions",
+			content: `[00:01][00:05]Text`,
+			want:    []LyricEntry{{Text: "Text", Ms: 1000}, {Text: "Text", Ms: 5000}},
+		},
+		{
 			name:    "marks without text",
 			content: "[00:01.00]<00:01.00>\n[00:02.00]Text",
 			want:    []LyricEntry{{Text: "Text", Ms: 2000}},
