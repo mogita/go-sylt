@@ -18,6 +18,9 @@ const (
 
 	// The payload is 17 bytes, so its size is the same in ID3v2.3 and ID3v2.4.
 	testSYLTFrame = "SYLT\x00\x00\x00\x11\x00\x00" + "\x03eng\x02\x01\x00" + "Hello\x00\x00\x00\x03\xe8"
+
+	// ID3v2.3 does not define UTF-8, so its text is UTF-16 with a BOM.
+	testSYLTFrameV23 = "SYLT\x00\x00\x00\x1c\x00\x00" + "\x01eng\x02\x01\xff\xfe\x00\x00" + "\xff\xfeH\x00e\x00l\x00l\x00o\x00\x00\x00" + "\x00\x00\x03\xe8"
 )
 
 // makeTag builds a tag from raw frames. The size covers everything in body.
@@ -112,7 +115,11 @@ func TestProcessFiles_PreservesTag(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := makeTag(tt.wantVersion, tt.wantFlags, tt.wantFrames+testSYLTFrame+strings.Repeat("\x00", 1024)) + testAudio
+			syltFrame := testSYLTFrame
+			if tt.wantVersion == 3 {
+				syltFrame = testSYLTFrameV23
+			}
+			want := makeTag(tt.wantVersion, tt.wantFlags, tt.wantFrames+syltFrame+strings.Repeat("\x00", 1024)) + testAudio
 			if string(got) != want {
 				t.Errorf("output differs\n got %q\nwant %q", got, want)
 			}
@@ -145,6 +152,60 @@ func TestReadSYLT_AfterMalformedFrame(t *testing.T) {
 			}
 			if err := readSYLT(getOutputPath(mp3Path)); err != nil {
 				t.Errorf("readSYLT: %v", err)
+			}
+		})
+	}
+}
+
+func TestProcessFiles_SYLTEncoding(t *testing.T) {
+	const (
+		lrc         = "[00:01.00]Café\n[00:02.00]你好\n[00:03.00]🎵"
+		utf8Payload = "\x03eng\x02\x01\x00" +
+			"Café\x00\x00\x00\x03\xe8" + "你好\x00\x00\x00\x07\xd0" + "🎵\x00\x00\x00\x0b\xb8"
+		utf16Payload = "\x01eng\x02\x01\xff\xfe\x00\x00" +
+			"\xff\xfeC\x00a\x00f\x00\xe9\x00\x00\x00" + "\x00\x00\x03\xe8" +
+			"\xff\xfe\x60\x4f\x7d\x59\x00\x00" + "\x00\x00\x07\xd0" +
+			"\xff\xfe\x3c\xd8\xb5\xdf\x00\x00" + "\x00\x00\x0b\xb8"
+	)
+
+	tests := []struct {
+		name        string
+		tag         string
+		wantVersion byte
+		wantPayload string
+	}{
+		{"v2.3", makeTag(3, 0, ""), 3, utf16Payload},
+		{"v2.4", makeTag(4, 0, ""), 4, utf8Payload},
+		{"no tag", "", 4, utf8Payload},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mp3Path, lrcPath := writeTestInput(t, tt.tag+testAudio)
+			if err := os.WriteFile(lrcPath, []byte(lrc), 0644); err != nil {
+				t.Fatal(err)
+			}
+			if err := processFiles(mp3Path, lrcPath, "eng"); err != nil {
+				t.Fatalf("processFiles: %v", err)
+			}
+			output, err := os.ReadFile(getOutputPath(mp3Path))
+			if err != nil {
+				t.Fatal(err)
+			}
+			tag, _, err := parseTag(bytes.NewReader(output))
+			if err != nil {
+				t.Fatalf("parseTag: %v", err)
+			}
+			payload := tag.frames[id3HeaderSize:]
+			if tag.version != tt.wantVersion || string(payload) != tt.wantPayload {
+				t.Errorf("got version %d, payload %q\nwant version %d, payload %q", tag.version, payload, tt.wantVersion, tt.wantPayload)
+			}
+
+			entries, lang, err := parseSYLTFrame(payload)
+			if err != nil || lang != "eng" || len(entries) != 3 {
+				t.Fatalf("parseSYLTFrame = %+v, %q, %v", entries, lang, err)
+			}
+			if entries[0] != (LyricEntry{"Café", 1000}) || entries[1] != (LyricEntry{"你好", 2000}) {
+				t.Errorf("read back %+v", entries[:2])
 			}
 		})
 	}

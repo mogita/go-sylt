@@ -295,30 +295,42 @@ func parseVTT(content string) ([]LyricEntry, error) {
 	return entries, nil
 }
 
-// buildSYLT creates a SYLT frame payload per the ID3v2.4 spec.
-//
-// The payload always uses UTF-8 text encoding (encodingUTF8), milliseconds
-// timestamp format (timestampFormatMilliseconds), and the lyrics content
-// type (contentTypeLyrics). Other ID3v2 encodings (Latin-1, UTF-16 with
-// BOM, UTF-16BE) and content types are handled on read in parseSYLTFrame
-// but are not currently produced on write — see README "Encoding" for the
-// rationale and parseSYLTFrame for the read-side support.
+// buildSYLT creates a SYLT frame payload with UTF-8 text, which only ID3v2.4 defines.
 func buildSYLT(entries []LyricEntry, lang string) []byte {
+	return buildSYLTEncoded(entries, lang, encodingUTF8)
+}
+
+// buildSYLTEncoded creates a SYLT frame payload with millisecond timestamps
+// and the lyrics content type. The encoding is encodingUTF8 or
+// encodingUTF16BOM. parseSYLTFrame reads the other ID3v2 encodings too.
+func buildSYLTEncoded(entries []LyricEntry, lang string, encoding byte) []byte {
 	buf := make([]byte, 0, 128)
-	buf = append(buf, encodingUTF8)                // text encoding UTF-8
+	buf = append(buf, encoding)                    // text encoding
 	buf = append(buf, []byte(lang)...)             // language (3 bytes)
 	buf = append(buf, timestampFormatMilliseconds) // timestamp format
 	buf = append(buf, contentTypeLyrics)           // content type
-	buf = append(buf, nullByte)                    // empty content descriptor terminator
+	buf = appendText(buf, "", encoding)            // empty content descriptor
 
 	for _, entry := range entries {
-		buf = append(buf, []byte(entry.Text)...)
-		buf = append(buf, nullByte) // text terminator
+		buf = appendText(buf, entry.Text, encoding)
 		ts := make([]byte, 4)
 		binary.BigEndian.PutUint32(ts, entry.Ms)
 		buf = append(buf, ts...)
 	}
 	return buf
+}
+
+// appendText appends text and its terminator in the given encoding.
+func appendText(buf []byte, text string, encoding byte) []byte {
+	if encoding == encodingUTF16BOM {
+		buf = append(buf, 0xFF, 0xFE) // little endian BOM
+		for _, unit := range utf16.Encode([]rune(text)) {
+			buf = binary.LittleEndian.AppendUint16(buf, unit)
+		}
+	} else {
+		buf = append(buf, text...)
+	}
+	return append(buf, getTextTerminator(encoding)...)
 }
 
 // getOutputPath creates output filename with " - sylt" suffix
@@ -360,9 +372,6 @@ func processFiles(mp3File, lyricsFile, lang string) error {
 		return fmt.Errorf("failed to parse lyrics: %v", err)
 	}
 
-	// Build SYLT payload
-	payload := buildSYLT(entries, lang)
-
 	// Generate output path
 	outputPath := getOutputPath(mp3File)
 
@@ -376,6 +385,14 @@ func processFiles(mp3File, lyricsFile, lang string) error {
 	tag, audio, err := parseTag(src)
 	if err != nil {
 		return fmt.Errorf("failed to read ID3 tag: %v", err)
+	}
+
+	// Build SYLT payload
+	var payload []byte
+	if tag.version == 3 {
+		payload = buildSYLTEncoded(entries, lang, encodingUTF16BOM)
+	} else {
+		payload = buildSYLT(entries, lang)
 	}
 	newTag, err := tag.withSYLT(payload)
 	if err != nil {
