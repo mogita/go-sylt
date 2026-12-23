@@ -49,6 +49,8 @@ func checkBatchLyrics(t *testing.T, dir, song, want string) {
 func TestBatch(t *testing.T) {
 	dir := batchFolder(t,
 		"-it's one.mp3", "-it's one.lrc",
+		"...dots.mp3", "...dots.lrc",
+		".hidden.mp3",
 		"._all.mp3", "._all.lrc",
 		"all.mp3", "all.lrc", "all.srt", "all.vtt",
 		"bad lyrics.mp3",
@@ -75,6 +77,8 @@ func TestBatch(t *testing.T) {
 		upperLyrics = "upper.lrc" // this file system ignores case
 	}
 	checkBatch(t, dir, `-it's one.mp3: adding -it's one.lrc
+...dots.mp3: adding ...dots.lrc
+.hidden.mp3: skipped, no lyrics
 all.mp3: adding all.lrc
 bad lyrics.mp3: adding bad lyrics.lrc
 bad song.mp3: adding bad song.lrc
@@ -84,13 +88,14 @@ old - sylt.mp3: skipped, existing output
 two.mp3: adding two.srt
 upper.MP3: adding `+upperLyrics+`
 vtt.mp3: adding vtt.vtt
-Added: 5, skipped: 3, failed: 2
+Added: 6, skipped: 4, failed: 2
 `, `Warning: failed to parse LRC line 1
 Error: bad lyrics.mp3: failed to parse lyrics: no valid LRC entries found
 Error: bad song.mp3: not an MP3 file: `+filepath.Join(dir, "bad song.mp3")+` (detected format: WAV (RIFF))
 `, 1)
 
 	checkBatchLyrics(t, dir, "-it's one.mp3", "-it's one.lrc")
+	checkBatchLyrics(t, dir, "...dots.mp3", "...dots.lrc")
 	checkBatchLyrics(t, dir, "all.mp3", "all.lrc")
 	checkBatchLyrics(t, dir, "two.mp3", "two.srt")
 	checkBatchLyrics(t, dir, "upper.MP3", "upper.LRC")
@@ -167,7 +172,7 @@ func TestBatch_CaseSensitive(t *testing.T) {
 
 func TestBatch_Errors(t *testing.T) {
 	dir := batchFolder(t, "song.mp3", "song.lrc")
-	empty := batchFolder(t, "song.lrc", ".hidden.mp3")
+	empty := batchFolder(t, "song.lrc", "._song.mp3")
 	song := filepath.Join(dir, "song.mp3")
 	missing := filepath.Join(dir, "missing")
 	tests := []struct {

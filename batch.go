@@ -33,7 +33,7 @@ func processFolder(folder string, opts options) (failed int, err error) {
 		name := entry.Name()
 		ext := filepath.Ext(name)
 		// macOS puts files such as "._song.mp3", which are not songs, on external disks.
-		if strings.HasPrefix(name, ".") || !strings.EqualFold(ext, ".mp3") {
+		if strings.HasPrefix(name, "._") || !strings.EqualFold(ext, ".mp3") {
 			continue
 		}
 
@@ -81,8 +81,8 @@ func findLyrics(mp3File string) string {
 	return ""
 }
 
-// notFile reports whether path is missing, or is not a regular file or a link to one. It is false for any other error, so that processFiles reports the cause.
+// notFile reports whether path is missing, or is a folder or another special file. It is false for any other error, so that processFiles reports the cause.
 func notFile(path string) bool {
 	info, err := os.Stat(path)
-	return errors.Is(err, fs.ErrNotExist) || err == nil && !info.Mode().IsRegular()
+	return errors.Is(err, fs.ErrNotExist) || err == nil && info.Mode()&specialFile != 0
 }
