@@ -148,7 +148,7 @@ func parseSRT(content string) ([]LyricEntry, error) {
 
 	// Split content into blocks separated by double newlines
 	blocks := regexp.MustCompile(`\n\s*\n`).Split(content, -1)
-	timeRegex := regexp.MustCompile(`(\d{2}):(\d{2}):(\d{2}),(\d{3})\s*-->\s*\d{2}:\d{2}:\d{2},\d{3}`)
+	timeRegex := regexp.MustCompile(`(\d{1,2}):(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*\d{1,2}:\d{2}:\d{2}[,.]\d{3}`)
 
 	for _, block := range blocks {
 		lines := strings.Split(strings.TrimSpace(block), "\n")
@@ -176,7 +176,7 @@ func parseSRT(content string) ([]LyricEntry, error) {
 		seconds, _ := strconv.Atoi(timeMatch[3])
 		milliseconds, _ := strconv.Atoi(timeMatch[4])
 
-		text := strings.TrimSpace(strings.Join(textLines, " "))
+		text := cleanSRTText(textLines)
 		if text == "" {
 			continue
 		}
@@ -241,6 +241,7 @@ func parseVTT(content string) ([]LyricEntry, error) {
 		}
 		i = j // skip past consumed text lines so they aren't re-scanned
 
+		text = cleanVTTText(text)
 		if text == "" {
 			continue
 		}
