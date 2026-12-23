@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/binary"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -309,55 +308,35 @@ func processFiles(mp3File, lyricsFile, lang string) error {
 	// Generate output path
 	outputPath := getOutputPath(mp3File)
 
-	// Stream-copy the source MP3 to the output path
-	if err := copyFile(mp3File, outputPath); err != nil {
-		return fmt.Errorf("failed to copy MP3 to output: %v", err)
+	src, err := os.Open(mp3File)
+	if err != nil {
+		return fmt.Errorf("failed to open MP3 file: %v", err)
+	}
+	defer src.Close()
+
+	// Build the whole tag before touching the output path
+	tag, audio, err := parseTag(src)
+	if err != nil {
+		return fmt.Errorf("failed to read ID3 tag: %v", err)
+	}
+	newTag, err := tag.withSYLT(payload)
+	if err != nil {
+		return fmt.Errorf("failed to build ID3 tag: %v", err)
 	}
 
-	// Open the copy and add the SYLT frame
-	newTag, err := id3v2.Open(outputPath, id3v2.Options{Parse: true})
+	out, err := os.Create(outputPath)
+	if err != nil {
+		return fmt.Errorf("failed to create output MP3 file: %v", err)
+	}
+	err = writeMP3(out, newTag, audio)
+	if closeErr := out.Close(); err == nil {
+		err = closeErr
+	}
 	if err != nil {
 		os.Remove(outputPath)
-		return fmt.Errorf("failed to open output MP3 file: %v", err)
-	}
-	defer func() {
-		if closeErr := newTag.Close(); closeErr != nil {
-			fmt.Fprintf(os.Stderr, "Warning: failed to close output MP3 file: %v\n", closeErr)
-		}
-	}()
-
-	newTag.AddFrame("SYLT", id3v2.UnknownFrame{Body: payload})
-
-	if err := newTag.Save(); err != nil {
-		os.Remove(outputPath)
-		return fmt.Errorf("failed to save MP3 file: %v", err)
+		return fmt.Errorf("failed to write output MP3 file: %v", err)
 	}
 
-	return nil
-}
-
-// copyFile streams src to dst using io.Copy to avoid loading large files into memory.
-func copyFile(src, dst string) error {
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-
-	out, err := os.Create(dst)
-	if err != nil {
-		return err
-	}
-
-	if _, err := io.Copy(out, in); err != nil {
-		out.Close()
-		os.Remove(dst)
-		return err
-	}
-	if err := out.Close(); err != nil {
-		os.Remove(dst)
-		return err
-	}
 	return nil
 }
 

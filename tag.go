@@ -1,0 +1,256 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+)
+
+const (
+	id3HeaderSize   = 10        // tag header, footer and frame header all have this size
+	id3MaxTagSize   = 1<<28 - 1 // largest synchsafe value
+	id3PaddingBytes = 1024
+
+	tagFlagUnsync       byte = 0x80
+	tagFlagExtended     byte = 0x40
+	tagFlagExperimental byte = 0x20
+	tagFlagFooter       byte = 0x10 // ID3v2.4 only
+
+	frameFlagUnsync byte = 0x02 // second flag byte, ID3v2.4 only
+)
+
+// id3Tag is an existing tag, reduced to what the new tag keeps of it.
+type id3Tag struct {
+	version byte   // 3 or 4
+	flags   byte   // header flags that are still true for the new tag
+	frames  []byte // all frames in their original order, ready to be written
+}
+
+// parseTag reads the ID3v2 tag at the start of r. The returned audio reader continues with the first byte after the tag. Without a tag it returns an empty ID3v2.4 tag. It never seeks, so r can be a pipe.
+func parseTag(r io.Reader) (tag id3Tag, audio io.Reader, err error) {
+	src := bufio.NewReader(r)
+	header, err := src.Peek(id3HeaderSize)
+	if err != nil && err != io.EOF {
+		return id3Tag{}, nil, err
+	}
+	if !bytes.HasPrefix(header, []byte("ID3")) {
+		return id3Tag{version: 4}, src, nil
+	}
+	if len(header) < id3HeaderSize {
+		return id3Tag{}, nil, errors.New("ID3 tag is truncated")
+	}
+
+	version, flags := header[3], header[5]
+	knownFlags := tagFlagUnsync | tagFlagExtended | tagFlagExperimental
+	switch version {
+	case 3:
+	case 4:
+		knownFlags |= tagFlagFooter
+	default:
+		return id3Tag{}, nil, fmt.Errorf("unsupported version of ID3 tag: 2.%d (supported: 2.3, 2.4)", version)
+	}
+	if flags&^knownFlags != 0 {
+		return id3Tag{}, nil, fmt.Errorf("unknown ID3 tag flags: 0x%02x", flags)
+	}
+	size, ok := decodeSynchsafe(header[6:])
+	if !ok {
+		return id3Tag{}, nil, errors.New("invalid ID3 tag size")
+	}
+	if _, err := src.Discard(id3HeaderSize); err != nil {
+		return id3Tag{}, nil, err
+	}
+
+	// The buffer grows as data arrives, so a bogus size cannot cause a huge allocation.
+	var buf bytes.Buffer
+	if _, err := io.CopyN(&buf, src, int64(size)); err == io.EOF {
+		return id3Tag{}, nil, fmt.Errorf("ID3 tag is truncated: expected %d bytes, got %d", size, buf.Len())
+	} else if err != nil {
+		return id3Tag{}, nil, err
+	}
+	body := buf.Bytes()
+
+	if flags&tagFlagFooter != 0 {
+		footer, err := src.Peek(id3HeaderSize)
+		if err != nil && err != io.EOF {
+			return id3Tag{}, nil, err
+		}
+		if len(footer) == id3HeaderSize && bytes.HasPrefix(footer, []byte("3DI")) {
+			if _, err := src.Discard(id3HeaderSize); err != nil {
+				return id3Tag{}, nil, err
+			}
+		}
+	}
+
+	unsync := flags&tagFlagUnsync != 0
+	if unsync && version == 3 {
+		body = removeUnsync(body)
+	}
+	if flags&tagFlagExtended != 0 {
+		if body, err = skipExtendedHeader(body, version); err != nil {
+			return id3Tag{}, nil, err
+		}
+	}
+	frames, err := normalizeFrames(body, version, unsync)
+	if err != nil {
+		return id3Tag{}, nil, err
+	}
+	return id3Tag{version: version, flags: flags & tagFlagExperimental, frames: frames}, src, nil
+}
+
+// withSYLT returns the complete new tag: header, existing frames, a SYLT frame with the given payload, and padding.
+func (t id3Tag) withSYLT(payload []byte) ([]byte, error) {
+	size := len(t.frames) + id3HeaderSize + len(payload) + id3PaddingBytes
+	if size > id3MaxTagSize {
+		return nil, fmt.Errorf("ID3 tag would be too large: %d bytes (maximum: %d)", size, id3MaxTagSize)
+	}
+	out := make([]byte, 0, id3HeaderSize+size)
+	out = append(out, 'I', 'D', '3', t.version, 0, t.flags)
+	out = binary.BigEndian.AppendUint32(out, encodeSynchsafe(size))
+	out = append(out, t.frames...)
+	out = appendFrame(out, t.version, []byte("SYLT"), 0, 0, payload)
+	return append(out, make([]byte, id3PaddingBytes)...), nil
+}
+
+// writeMP3 writes the new tag, then streams the audio.
+func writeMP3(dst io.Writer, tag []byte, audio io.Reader) error {
+	if _, err := dst.Write(tag); err != nil {
+		return err
+	}
+	_, err := io.Copy(dst, audio)
+	return err
+}
+
+func skipExtendedHeader(body []byte, version byte) ([]byte, error) {
+	if len(body) < 4 {
+		return nil, errors.New("ID3 extended header is truncated")
+	}
+	// Some writers set the flag but write no extended header, so the first frame follows directly.
+	if validFrameID(body) {
+		return body, nil
+	}
+	size := uint64(binary.BigEndian.Uint32(body)) + 4 // the ID3v2.3 size excludes its own 4 bytes
+	if version == 4 {
+		n, ok := decodeSynchsafe(body)
+		if !ok {
+			return nil, errors.New("invalid ID3 extended header size")
+		}
+		size = uint64(n)
+	}
+	if size > uint64(len(body)) {
+		return nil, errors.New("invalid ID3 extended header size")
+	}
+	return body[size:], nil
+}
+
+// normalizeFrames copies all frames of a tag body without empty frames and the padding. For ID3v2.4 it also decodes unsynchronised frames and makes all sizes synchsafe. It fails if any part of body is neither a frame nor padding.
+func normalizeFrames(body []byte, version byte, unsync bool) ([]byte, error) {
+	paddingStart := len(bytes.TrimRight(body, "\x00"))
+	var frames []byte
+	for pos := 0; pos < paddingStart; {
+		size, ok := frameSize(body, pos, paddingStart, version)
+		if !ok {
+			return nil, fmt.Errorf("invalid ID3 frame at or after byte %d of the tag", pos)
+		}
+		header := body[pos : pos+id3HeaderSize]
+		pos += id3HeaderSize + size
+		if size == 0 {
+			// The spec forbids empty frames, and the library behind readSYLT stops at the first one.
+			continue
+		}
+		data := body[pos-size : pos]
+		status, format := header[8], header[9]
+		if version == 4 && (unsync || format&frameFlagUnsync != 0) {
+			// A data length indicator holds the decoded size, so it stays correct.
+			data = removeUnsync(data)
+			format &^= frameFlagUnsync
+		}
+		frames = appendFrame(frames, version, header[:4], status, format, data)
+	}
+	return frames, nil
+}
+
+// frameSize returns the data size of the frame at pos. Some iTunes versions write plain sizes into ID3v2.4 tags. These are used only if the synchsafe reading does not end at another frame or at the padding.
+func frameSize(body []byte, pos, paddingStart int, version byte) (int, bool) {
+	if !plausibleFrame(body[pos:]) {
+		return 0, false
+	}
+	sizeBytes := body[pos+4 : pos+8]
+	candidates := []uint32{binary.BigEndian.Uint32(sizeBytes)}
+	if size, ok := decodeSynchsafe(sizeBytes); ok && version == 4 {
+		candidates = []uint32{size, candidates[0]}
+	}
+	room := len(body) - pos - id3HeaderSize
+	for _, size := range candidates {
+		if uint64(size) > uint64(room) {
+			continue
+		}
+		next := pos + id3HeaderSize + int(size)
+		if next >= paddingStart || plausibleFrame(body[next:]) {
+			return int(size), true
+		}
+	}
+	return 0, false
+}
+
+// plausibleFrame reports whether b starts with a frame header whose size, in its smallest reading, fits into b.
+func plausibleFrame(b []byte) bool {
+	if len(b) < id3HeaderSize || !validFrameID(b) {
+		return false
+	}
+	size, ok := decodeSynchsafe(b[4:8])
+	if !ok {
+		size = binary.BigEndian.Uint32(b[4:8])
+	}
+	return uint64(size) <= uint64(len(b)-id3HeaderSize)
+}
+
+// validFrameID checks the first 4 bytes of b.
+func validFrameID(b []byte) bool {
+	for i, c := range b[:4] {
+		if (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
+			continue
+		}
+		// iTunes writes some 3-letter ID3v2.2 ids into newer tags, filled up with a NUL or a space.
+		if i == 3 && (c == 0 || c == ' ') {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func appendFrame(dst []byte, version byte, id []byte, status, format byte, data []byte) []byte {
+	size := uint32(len(data))
+	if version == 4 {
+		size = encodeSynchsafe(len(data))
+	}
+	dst = append(dst, id...)
+	dst = binary.BigEndian.AppendUint32(dst, size)
+	dst = append(dst, status, format)
+	return append(dst, data...)
+}
+
+// removeUnsync reverses the unsynchronisation scheme.
+func removeUnsync(b []byte) []byte {
+	// Some writers set the flag without encoding the data. Encoded data never has 0xFF before a byte of 0xE0 or more.
+	for i := 1; i < len(b); i++ {
+		if b[i-1] == 0xFF && b[i] >= 0xE0 {
+			return b
+		}
+	}
+	return bytes.ReplaceAll(b, []byte{0xFF, 0x00}, []byte{0xFF})
+}
+
+// decodeSynchsafe reads 4 bytes with 7 bits each. It reports false if a high bit is set.
+func decodeSynchsafe(b []byte) (uint32, bool) {
+	v := binary.BigEndian.Uint32(b)
+	return v&0x7F | v>>1&0x3F80 | v>>2&0x1FC000 | v>>3&0xFE00000, v&0x80808080 == 0
+}
+
+func encodeSynchsafe(n int) uint32 {
+	v := uint32(n)
+	return v&0x7F | v&0x3F80<<1 | v&0x1FC000<<2 | v&0xFE00000<<3
+}
