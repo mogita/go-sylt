@@ -396,6 +396,10 @@ func processFiles(mp3File, lyricsFile string, opts options) error {
 		return fmt.Errorf("failed to open MP3 file: %v", err)
 	}
 	defer src.Close()
+	srcInfo, err := src.Stat()
+	if err != nil {
+		return fmt.Errorf("failed to read MP3 file: %v", err)
+	}
 
 	// Build the whole tag before touching the output path
 	tag, audio, err := parseTag(src)
@@ -419,7 +423,14 @@ func processFiles(mp3File, lyricsFile string, opts options) error {
 		return fmt.Errorf("failed to build ID3 tag: %v", err)
 	}
 
-	if err := writeOutput(outputPath, newTag, audio, src); err != nil {
+	beforeRename := func() error {
+		_ = src.Close() // Windows cannot replace an open file
+		if opts.inPlace {
+			return checkUnchanged(outputPath, srcInfo)
+		}
+		return nil
+	}
+	if err := writeOutput(outputPath, newTag, audio, beforeRename); err != nil {
 		return fmt.Errorf("failed to write output MP3 file: %v", err)
 	}
 

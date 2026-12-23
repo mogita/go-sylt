@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -8,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 // outputPathResult returns what the default output contains for the given input files.
@@ -275,6 +277,85 @@ func TestInPlace_Symlink(t *testing.T) {
 	}
 }
 
+func TestInPlace_SymlinkTarget(t *testing.T) {
+	const aiff, noFrame = "FORM\x00\x00\x00\x04AIFF", "\x00\x00\x00\x00"
+	_, lrcPath := writeTestInput(t, testAudio)
+	dir := t.TempDir()
+	writeTestFile(t, filepath.Join(dir, "sound.aiff"), aiff)
+	writeTestFile(t, filepath.Join(dir, "song.mp3"), noFrame)
+	outputPathLink(t, os.Symlink, "sound.aiff", filepath.Join(dir, "link.mp3"))
+	outputPathLink(t, os.Symlink, "song.mp3", filepath.Join(dir, "link"))
+
+	opts := options{lang: "eng", inPlace: true}
+	if err := processFiles(filepath.Join(dir, "link.mp3"), lrcPath, opts); err == nil || !strings.Contains(err.Error(), "does not look like an MP3 file") {
+		t.Errorf("link to an AIFF file: error = %v", err)
+	}
+	checkContent(t, filepath.Join(dir, "sound.aiff"), aiff)
+	if err := processFiles(filepath.Join(dir, "link"), lrcPath, opts); err != nil {
+		t.Errorf("link without extension to an MP3 file: %v", err)
+	}
+	checkDir(t, dir, "link", "link.mp3", "song.mp3", "sound.aiff")
+}
+
+func TestInPlace_Batch(t *testing.T) {
+	dir := batchFolder(t, "a.mp3", "a.lrc", "b.mp3")
+	for _, lyrics := range []string{"Helo", "Hello"} {
+		writeTestFile(t, filepath.Join(dir, "a.lrc"), "[00:01.00]"+lyrics)
+		stdout, stderr, code := runCLI(t, "--lang", "eng", "--batch", "--in-place", "--uslt", dir)
+		if want := "a.mp3: adding a.lrc\nb.mp3: skipped, no lyrics\nAdded: 1, skipped: 1, failed: 0\n"; stdout != want || stderr != "" || code != 0 {
+			t.Errorf("stdout = %q, stderr = %q, exit code = %d, want %q", stdout, stderr, code, want)
+		}
+	}
+	if stdout, stderr, _ := runCLI(t, filepath.Join(dir, "a.mp3")); stdout != "Language: eng\n[00:01.000] Hello\n" {
+		t.Errorf("a.mp3 shows %q %q, want only the new lyrics", stdout, stderr)
+	}
+	checkContent(t, filepath.Join(dir, "b.mp3"), testAudio)
+	checkDir(t, dir, "a.lrc", "a.mp3", "b.mp3")
+}
+
+func TestCheckUnchanged(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "song.mp3")
+	for name, change := range map[string]func(before os.FileInfo) error{
+		"content": func(before os.FileInfo) error {
+			if err := os.WriteFile(path, []byte("new"), 0644); err != nil {
+				return err
+			}
+			return os.Chtimes(path, before.ModTime(), before.ModTime().Add(time.Second))
+		},
+		"size": func(before os.FileInfo) error {
+			if err := os.WriteFile(path, []byte("longer"), 0644); err != nil {
+				return err
+			}
+			return os.Chtimes(path, before.ModTime(), before.ModTime())
+		},
+		"replaced": func(before os.FileInfo) error {
+			if err := os.WriteFile(path+"2", []byte("new"), 0644); err != nil {
+				return err
+			}
+			if err := os.Chtimes(path+"2", before.ModTime(), before.ModTime()); err != nil {
+				return err
+			}
+			return os.Rename(path+"2", path)
+		},
+		"removed": func(os.FileInfo) error { return os.Remove(path) },
+	} {
+		writeTestFile(t, path, "old")
+		before, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := checkUnchanged(path, before); err != nil {
+			t.Errorf("%s: error before the change: %v", name, err)
+		}
+		if err := change(before); err != nil {
+			t.Fatal(err)
+		}
+		if err := checkUnchanged(path, before); err == nil {
+			t.Errorf("%s: no error after the change", name)
+		}
+	}
+}
+
 func TestInPlace_PathWithoutLink(t *testing.T) {
 	mp3Path, lrcPath := writeTestInput(t, testAudio)
 	want := outputPathResult(t, mp3Path, lrcPath)
@@ -351,11 +432,7 @@ func TestInPlace_FailureKeepsOriginal(t *testing.T) {
 	}
 }
 
-type closerFunc func() error
-
-func (f closerFunc) Close() error { return f() }
-
-func TestWriteOutput_ClosesSourceBeforeRename(t *testing.T) {
+func TestWriteOutput_BeforeRename(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "song.mp3")
 	writeFileMode(t, path, "old", 0644)
 	src, err := os.Open(path)
@@ -364,20 +441,27 @@ func TestWriteOutput_ClosesSourceBeforeRename(t *testing.T) {
 	}
 	defer func() { _ = src.Close() }()
 
-	closed := false
-	err = writeOutput(path, []byte("tag+"), src, closerFunc(func() error {
-		closed = true
+	called := false
+	err = writeOutput(path, []byte("tag+"), src, func() error {
+		called = true
 		if _, err := src.Read(make([]byte, 1)); err != io.EOF {
-			t.Errorf("read before closing: error = %v, want %v, because all audio is copied", err, io.EOF)
+			t.Errorf("read before the rename: error = %v, want %v, because all audio is copied", err, io.EOF)
 		}
 		checkContent(t, path, "old") // the rename has not happened yet
 		return src.Close()
-	}))
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !closed {
-		t.Error("the source was not closed")
+	if !called {
+		t.Error("beforeRename was not called")
 	}
 	checkContent(t, path, "tag+old")
+
+	errStop := errors.New("stop")
+	if err := writeOutput(path, []byte("new"), strings.NewReader(""), func() error { return errStop }); !errors.Is(err, errStop) {
+		t.Errorf("error = %v, want %v", err, errStop)
+	}
+	checkContent(t, path, "tag+old")
+	checkDir(t, filepath.Dir(path), "song.mp3")
 }

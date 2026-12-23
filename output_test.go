@@ -49,11 +49,13 @@ func checkDir(t *testing.T, dir string, want ...string) {
 	}
 }
 
+func noCheck() error { return nil }
+
 func TestWriteOutput_ReplacesExisting(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "out.mp3")
 	for _, audio := range []string{"a long first version", "second"} {
-		if err := writeOutput(path, []byte("tag"), strings.NewReader(audio), io.NopCloser(nil)); err != nil {
+		if err := writeOutput(path, []byte("tag"), strings.NewReader(audio), noCheck); err != nil {
 			t.Fatal(err)
 		}
 		checkContent(t, path, "tag"+audio)
@@ -69,13 +71,13 @@ func TestWriteOutput_FailureKeepsExisting(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "out.mp3")
 
-	if err := writeOutput(path, []byte("tag"), failing(), io.NopCloser(nil)); !errors.Is(err, errRead) {
+	if err := writeOutput(path, []byte("tag"), failing(), noCheck); !errors.Is(err, errRead) {
 		t.Errorf("without an existing file: error = %v, want %v", err, errRead)
 	}
 	checkDir(t, dir)
 
 	writeFileMode(t, path, "keep", 0644)
-	if err := writeOutput(path, []byte("tag"), failing(), io.NopCloser(nil)); !errors.Is(err, errRead) {
+	if err := writeOutput(path, []byte("tag"), failing(), noCheck); !errors.Is(err, errRead) {
 		t.Errorf("with an existing file: error = %v, want %v", err, errRead)
 	}
 	checkDir(t, dir, "out.mp3")
@@ -93,13 +95,13 @@ func TestWriteOutput_OverlappingRuns(t *testing.T) {
 
 	// The second run starts and finishes while the first one is reading its audio.
 	audio := readerFunc(func([]byte) (int, error) {
-		if err := writeOutput(path, []byte("second"), strings.NewReader(secondAudio), io.NopCloser(nil)); err != nil {
+		if err := writeOutput(path, []byte("second"), strings.NewReader(secondAudio), noCheck); err != nil {
 			t.Errorf("second run: %v", err)
 		}
 		checkContent(t, path, "second"+secondAudio)
 		return 0, io.EOF
 	})
-	if err := writeOutput(path, []byte("first"), audio, io.NopCloser(nil)); err != nil {
+	if err := writeOutput(path, []byte("first"), audio, noCheck); err != nil {
 		t.Errorf("first run: %v", err)
 	}
 	checkContent(t, path, "first")
@@ -114,7 +116,7 @@ func TestWriteOutput_Mode(t *testing.T) {
 	path := filepath.Join(dir, "out.mp3")
 	checkMode := func(want os.FileMode) {
 		t.Helper()
-		if err := writeOutput(path, []byte("tag"), strings.NewReader("audio"), io.NopCloser(nil)); err != nil {
+		if err := writeOutput(path, []byte("tag"), strings.NewReader("audio"), noCheck); err != nil {
 			t.Fatal(err)
 		}
 		info, err := os.Stat(path)
@@ -166,7 +168,7 @@ func TestWriteOutput_ReadOnlyExisting(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "out.mp3")
 	writeFileMode(t, path, "keep", 0444)
-	if err := writeOutput(path, []byte("tag"), strings.NewReader("audio"), io.NopCloser(nil)); !errors.Is(err, os.ErrPermission) {
+	if err := writeOutput(path, []byte("tag"), strings.NewReader("audio"), noCheck); !errors.Is(err, os.ErrPermission) {
 		t.Errorf("error = %v, want %v", err, os.ErrPermission)
 	}
 	checkContent(t, path, "keep")
@@ -179,7 +181,7 @@ func TestWriteOutput_Directory(t *testing.T) {
 	if err := os.Mkdir(path, 0755); err != nil {
 		t.Fatal(err)
 	}
-	err := writeOutput(path, []byte("tag"), strings.NewReader("audio"), io.NopCloser(nil))
+	err := writeOutput(path, []byte("tag"), strings.NewReader("audio"), noCheck)
 	if err == nil || !strings.Contains(err.Error(), "is a directory") {
 		t.Errorf("error = %v, want it to contain %q", err, "is a directory")
 	}

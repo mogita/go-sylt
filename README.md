@@ -160,7 +160,9 @@ go-sylt --in-place song.mp3 lyrics.lrc
 
 With `-o`, an existing file is replaced, and the folder must already exist.
 
-`--in-place` writes a new file first and then replaces the input file with it. If anything fails, the input file stays unchanged. Other hard links to it keep the old content, and extra file data such as Finder tags is lost. The owner and group stay the same where the system allows it. Otherwise the file gets yours, and nobody else gets more access than before.
+`--in-place` writes a new file first and then replaces the input file with it. If anything fails, or if another program changes the file at the same time, the input file stays as it is. Other hard links to it keep the old content, and extra file data such as Finder tags is lost.
+
+On macOS and Linux, permissions and access control lists stay the same. The owner and group stay the same where the system allows it. Otherwise the file gets yours, and nobody else gets more access than before. On Windows, permissions that were set on the file itself are lost.
 
 ## Encoding
 

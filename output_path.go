@@ -38,15 +38,18 @@ func chooseOutputPath(mp3File, lyricsFile string, opts options) (string, error) 
 		return "", fmt.Errorf("cannot write to %s: it is the lyrics file", path)
 	}
 	if opts.inPlace {
+		// The rename would replace a symlink, so it must get the file behind it. Other paths stay as they are, because on Windows EvalSymlinks fails if a parent folder cannot be listed.
+		link, err := os.Lstat(path)
+		if err == nil && link.Mode()&fs.ModeSymlink != 0 {
+			path, err = filepath.EvalSymlinks(path)
+		}
+		if err != nil {
+			return "", err
+		}
 		if !looksLikeMP3(path) {
 			return "", fmt.Errorf("cannot update %s in place: it does not look like an MP3 file", path)
 		}
-		// The rename would replace a symlink, so it must get the file behind it. Other paths stay as they are, because on Windows EvalSymlinks fails if a parent folder cannot be listed.
-		link, err := os.Lstat(path)
-		if err != nil || link.Mode()&fs.ModeSymlink == 0 {
-			return path, err
-		}
-		return filepath.EvalSymlinks(path)
+		return path, nil
 	}
 	if isSameFile(info, mp3File) {
 		return "", fmt.Errorf("cannot write to %s: it is the input MP3 (use --in-place to update it)", path)
@@ -72,6 +75,18 @@ func looksLikeMP3(path string) bool {
 	// An MP3 frame starts with 11 set bits, 2 version bits (01 is reserved) and the layer bits 01.
 	isFrame := head[0] == 0xFF && head[1]&0xE6 == 0xE2 && head[1]&0x18 != 0x08
 	return isFrame || string(head) == "ID3"
+}
+
+// checkUnchanged returns an error if the file at path is not the one that before describes, or if its content changed since then.
+func checkUnchanged(path string, before fs.FileInfo) error {
+	now, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(now, before) || now.Size() != before.Size() || !now.ModTime().Equal(before.ModTime()) {
+		return errors.New("another program changed the file in the meantime")
+	}
+	return nil
 }
 
 func isSameFile(info fs.FileInfo, path string) bool {
