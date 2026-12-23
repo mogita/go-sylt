@@ -44,6 +44,10 @@ func TestDecodeLyrics(t *testing.T) {
 		{name: "UTF-16BE odd length", data: []byte{0xFE, 0xFF, 0x00, 'a', 0x00}, wantErr: "odd number of bytes"},
 		{name: "high surrogate at the end", data: []byte{0xFF, 0xFE, 0x3D, 0xD8}, wantErr: "unpaired surrogate"},
 		{name: "high surrogate before a letter", data: []byte{0xFE, 0xFF, 0xD8, 0x3D, 0x00, 'a'}, wantErr: "unpaired surrogate"},
+		{name: "NUL in UTF-8", data: []byte("[00:01.00]Hel\x00lo\n"), wantErr: "contains NUL characters"},
+		{name: "NUL at the end of UTF-16LE", data: encodeUTF16(binary.LittleEndian, "[00:50.00]End\x00"), wantErr: "contains NUL characters"},
+		{name: "NUL at the end of UTF-16BE", data: encodeUTF16(binary.BigEndian, "[00:50.00]End\x00"), wantErr: "contains NUL characters"},
+		{name: "UTF-16LE without BOM", data: encodeUTF16(binary.LittleEndian, "[00:01.00]Hi")[2:], wantErr: "contains NUL characters"},
 		{name: "low surrogate first", data: []byte{0xFE, 0xFF, 0xDE, 0x00, 0xD8, 0x3D}, wantErr: "unpaired surrogate"},
 	}
 

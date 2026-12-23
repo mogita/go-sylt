@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"slices"
+	"strings"
 	"unicode/utf16"
 	"unicode/utf8"
 )
@@ -12,19 +13,29 @@ import (
 // decodeLyrics converts the raw bytes of a lyrics file to a UTF-8 string.
 // The input must be UTF-8, or UTF-16 with a BOM.
 func decodeLyrics(data []byte) (string, error) {
-	var order binary.ByteOrder
+	var text string
+	var err error
 	switch {
 	case bytes.HasPrefix(data, []byte{0xFF, 0xFE}):
-		order = binary.LittleEndian
+		text, err = decodeUTF16Lyrics(data[2:], binary.LittleEndian)
 	case bytes.HasPrefix(data, []byte{0xFE, 0xFF}):
-		order = binary.BigEndian
+		text, err = decodeUTF16Lyrics(data[2:], binary.BigEndian)
 	case utf8.Valid(data):
-		return string(data), nil
+		text = string(data)
 	default:
-		return "", errors.New("not valid UTF-8, please convert the file to UTF-8")
+		err = errors.New("not valid UTF-8, please convert the file to UTF-8")
 	}
+	if err != nil {
+		return "", err
+	}
+	// A SYLT frame uses NUL to end each text, so a NUL in the lyrics would corrupt it.
+	if strings.ContainsRune(text, 0) {
+		return "", errors.New("contains NUL characters, please convert the file to UTF-8 text")
+	}
+	return text, nil
+}
 
-	data = data[2:]
+func decodeUTF16Lyrics(data []byte, order binary.ByteOrder) (string, error) {
 	if len(data)%2 != 0 {
 		return "", errors.New("not valid UTF-16: odd number of bytes")
 	}
