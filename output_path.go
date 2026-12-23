@@ -41,7 +41,11 @@ func chooseOutputPath(mp3File, lyricsFile string, opts options) (string, error) 
 		if !looksLikeMP3(path) {
 			return "", fmt.Errorf("cannot update %s in place: it does not look like an MP3 file", path)
 		}
-		// The rename would replace a symlink, so it must get the file behind it.
+		// The rename would replace a symlink, so it must get the file behind it. Other paths stay as they are, because on Windows EvalSymlinks fails if a parent folder cannot be listed.
+		link, err := os.Lstat(path)
+		if err != nil || link.Mode()&fs.ModeSymlink == 0 {
+			return path, err
+		}
 		return filepath.EvalSymlinks(path)
 	}
 	if isSameFile(info, mp3File) {

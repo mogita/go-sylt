@@ -275,6 +275,24 @@ func TestInPlace_Symlink(t *testing.T) {
 	}
 }
 
+func TestInPlace_PathWithoutLink(t *testing.T) {
+	mp3Path, lrcPath := writeTestInput(t, testAudio)
+	want := outputPathResult(t, mp3Path, lrcPath)
+	folder := filepath.Join(t.TempDir(), "folder")
+	outputPathLink(t, os.Symlink, filepath.Dir(mp3Path), folder)
+	path := filepath.Join(folder, "song.mp3")
+
+	opts := options{lang: "eng", inPlace: true}
+	if got, err := chooseOutputPath(path, lrcPath, opts); got != path || err != nil {
+		t.Errorf("chooseOutputPath() = %q, %v, want %q unchanged", got, err, path)
+	}
+	if err := processFiles(path, lrcPath, opts); err != nil {
+		t.Fatal(err)
+	}
+	checkContent(t, mp3Path, want)
+	checkDir(t, filepath.Dir(mp3Path), "song.lrc", "song.mp3")
+}
+
 func TestInPlace_Mode(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows has no permission bits")
