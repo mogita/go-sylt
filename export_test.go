@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -153,15 +154,74 @@ func TestExport_Arguments(t *testing.T) {
 }
 
 func TestCleanEntries(t *testing.T) {
-	got := cleanEntries([]LyricEntry{{"\nOne ", 1}, {"two \r\n\r\n lines", 2}, {" \r\n", 3}, {"a\rb  c", 4}})
-	want := []LyricEntry{{"One", 1}, {"two lines", 2}, {"a b  c", 4}}
-	if len(got) != len(want) {
-		t.Fatalf("cleanEntries() = %q, want %q", got, want)
+	tests := []struct {
+		name       string
+		entries    []LyricEntry
+		want       []LyricEntry
+		wantJoined bool
+	}{
+		{"spaces and inner line breaks", []LyricEntry{{" One ", 1}, {"two \r\n\r\n lines", 2}, {"a\rb  c", 3}}, []LyricEntry{{"One", 1}, {"two lines", 2}, {"a b  c", 3}}, false},
+		{"line break before each line", []LyricEntry{{"\nOne", 1}, {"\r\nTwo", 2}, {" \r\n", 3}, {"\n Three", 4}}, []LyricEntry{{"One", 1}, {"Two", 2}, {"Three", 4}}, false},
+		{"line break only before the first line", []LyricEntry{{"\nOne", 1}, {"Two", 2}}, []LyricEntry{{"One", 1}, {"Two", 2}}, false},
+		{"line break after each line", []LyricEntry{{"One\n", 1}, {"Two\n", 2}}, []LyricEntry{{"One", 1}, {"Two", 2}}, false},
+		{"syllables", []LyricEntry{{"\nHel", 1}, {"lo", 2}, {" world", 3}, {"\nNew", 4}, {" line", 5}}, []LyricEntry{{"Hello world", 1}, {"New line", 4}}, true},
+		{"syllables without a first line break", []LyricEntry{{"Hel", 1}, {"lo", 2}, {"\nNew", 3}}, []LyricEntry{{"Hello", 1}, {"New", 3}}, true},
+		{"line break with its own entry", []LyricEntry{{"One", 1}, {"\n", 2}, {"Two", 3}}, []LyricEntry{{"One", 1}, {"Two", 3}}, false},
 	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Errorf("entry %d = %q, want %q", i, got[i], want[i])
-		}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, joined := cleanEntries(tt.entries)
+			if !slices.Equal(got, tt.want) || joined != tt.wantJoined {
+				t.Errorf("cleanEntries() = %q, %v, want %q, %v", got, joined, tt.want, tt.wantJoined)
+			}
+		})
+	}
+}
+
+func TestExport_TimedByWord(t *testing.T) {
+	mp3Path := exportTestMP3(t, makeTag(4, 0,
+		exportFrame("eng", LyricEntry{"\nHel", 1000}, LyricEntry{"lo", 1500}, LyricEntry{"\nWorld", 2000})+
+			exportFrame("zho", LyricEntry{"\n你好", 1000}, LyricEntry{"\n世界", 2000}))+testAudio)
+	stdout, stderr, _ := runCLI(t, "--lang", "eng", "--export", mp3Path)
+	if stdout != "[00:01.000]Hello\n[00:02.000]World\n" || !strings.HasPrefix(stderr, "Warning: the lyrics are timed by word") || strings.Count(stderr, "\n") != 1 {
+		t.Errorf("eng: stdout = %q, stderr = %q", stdout, stderr)
+	}
+	stdout, stderr, _ = runCLI(t, "--lang", "zho", "--export", mp3Path)
+	if stdout != "[00:01.000]你好\n[00:02.000]世界\n" || stderr != "" {
+		t.Errorf("zho: stdout = %q, stderr = %q", stdout, stderr)
+	}
+}
+
+func TestExport_FrameFlags(t *testing.T) {
+	const lrc = "[00:01.000]Hello\n"
+	tests := []struct {
+		name       string
+		version    byte
+		format     byte
+		extra      string
+		wantStdout string
+		wantStderr string
+	}{
+		{"v2.4 data length", 4, 0x01, "\x00\x00\x00\x11", lrc, ""},
+		{"v2.4 group", 4, 0x40, "\x80", lrc, ""},
+		{"v2.4 group and data length", 4, 0x41, "\x80\x00\x00\x00\x11", lrc, ""},
+		{"v2.3 group", 3, 0x20, "\x80", lrc, ""},
+		{"v2.4 compressed", 4, 0x09, "\x00\x00\x00\x11", "", "the frame is compressed"},
+		{"v2.3 compressed", 3, 0x80, "\x00\x00\x00\x11", "", "the frame is compressed"},
+		{"v2.4 encrypted", 4, 0x04, "\x80", "", "the frame is encrypted"},
+		{"v2.3 encrypted", 3, 0x40, "\x80", "", "the frame is encrypted"},
+	}
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			frame := appendFrame(nil, tt.version, []byte("SYLT"), 0, tt.format, append([]byte(tt.extra), buildSYLT([]LyricEntry{{"Hello", 1000}}, "eng")...))
+			mp3Path := exportTestMP3(t, makeTag(tt.version, 0, string(frame))+testAudio)
+			stdout, stderr, _ := runCLI(t, "--export", mp3Path)
+			if stdout != tt.wantStdout || !strings.Contains(stderr, tt.wantStderr) || (tt.wantStderr == "") != (stderr == "") {
+				t.Errorf("stdout = %q, stderr = %q, want %q and %q", stdout, stderr, tt.wantStdout, tt.wantStderr)
+			}
+		})
 	}
 }
 

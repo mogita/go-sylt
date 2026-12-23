@@ -104,7 +104,7 @@ go-sylt --export song.mp3 lyrics.lrc
 go-sylt --export song.mp3
 ```
 
-You can edit the LRC file and add it to the MP3 file again. An existing LRC file is never replaced. If the MP3 file has lyrics in several languages, choose one with `--lang`.
+You can edit the LRC file and add it to the MP3 file again. An existing LRC file is never replaced. If the lyrics are timed by word, the export keeps only the start time of each line. If the MP3 file has lyrics in several languages, choose one with `--lang`.
 
 On Windows, give a file name instead of using `>`, because PowerShell can damage non-Latin text.
 

@@ -14,7 +14,7 @@ import (
 
 // exportLRC returns the lyrics in one language as LRC. Unless langGiven is set, the MP3 file must have lyrics in one language only.
 func exportLRC(mp3File, lang string, langGiven bool) (string, error) {
-	payloads, err := readSYLTPayloads(mp3File)
+	frames, version, err := readSYLTFrames(mp3File)
 	if err != nil {
 		return "", err
 	}
@@ -22,9 +22,9 @@ func exportLRC(mp3File, lang string, langGiven bool) (string, error) {
 	var langs []string
 	count := map[string]int{}
 	newest := map[string][]LyricEntry{}
-	for i, payload := range payloads {
-		entries, frameLang, err := parseSYLTFrame(payload)
-		entries = cleanEntries(entries)
+	timedByWord := map[string]bool{}
+	for i, frame := range frames {
+		entries, frameLang, joined, err := readLines(frame, version)
 		if err == nil && len(entries) == 0 {
 			err = errors.New("no lyrics")
 		}
@@ -37,7 +37,7 @@ func exportLRC(mp3File, lang string, langGiven bool) (string, error) {
 			langs = append(langs, frameLang)
 		}
 		count[frameLang]++
-		newest[frameLang] = entries
+		newest[frameLang], timedByWord[frameLang] = entries, joined
 	}
 
 	lang = strings.ToLower(lang)
@@ -55,6 +55,10 @@ func exportLRC(mp3File, lang string, langGiven bool) (string, error) {
 		fmt.Fprintf(os.Stderr, "Warning: the MP3 file has %d SYLT frames in language %s, exporting the last one\n", count[lang], lang)
 	}
 
+	if timedByWord[lang] {
+		fmt.Fprintln(os.Stderr, "Warning: the lyrics are timed by word, but the export keeps only the start time of each line")
+	}
+
 	lrc, changed := formatLRC(newest[lang])
 	if changed > 0 {
 		fmt.Fprintf(os.Stderr, "Warning: %d line(s) will change when imported again, because LRC cannot store their text\n", changed)
@@ -62,23 +66,22 @@ func exportLRC(mp3File, lang string, langGiven bool) (string, error) {
 	return lrc, nil
 }
 
-// readSYLTPayloads returns the data of all SYLT frames in the MP3 file. It uses the tag parser of the write path, because the library behind readSYLT does not decode unsynchronised tags.
-func readSYLTPayloads(mp3File string) ([][]byte, error) {
+// readSYLTFrames returns all SYLT frames in the MP3 file and the version of the tag. It uses the tag parser of the write path, because the library behind readSYLT does not decode unsynchronised tags.
+func readSYLTFrames(mp3File string) (sylt [][]byte, version byte, err error) {
 	if err := checkMP3Input(mp3File); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	f, err := os.Open(mp3File)
 	if err != nil {
-		return nil, fmt.Errorf("failed to open MP3 file: %v", err)
+		return nil, 0, fmt.Errorf("failed to open MP3 file: %v", err)
 	}
 	defer func() { _ = f.Close() }()
 
 	tag, _, err := parseTag(f)
 	if err != nil {
-		return nil, fmt.Errorf("failed to read ID3 tag: %v", err)
+		return nil, 0, fmt.Errorf("failed to read ID3 tag: %v", err)
 	}
 
-	var payloads [][]byte
 	for frames := tag.frames; len(frames) > 0; {
 		size := binary.BigEndian.Uint32(frames[4:8])
 		if tag.version == 4 {
@@ -86,28 +89,64 @@ func readSYLTPayloads(mp3File string) ([][]byte, error) {
 		}
 		end := id3HeaderSize + int(size)
 		if string(frames[:4]) == "SYLT" {
-			payloads = append(payloads, frames[id3HeaderSize:end])
+			sylt = append(sylt, frames[:end])
 		}
 		frames = frames[end:]
 	}
-	if len(payloads) == 0 {
-		return nil, errors.New("no SYLT frames found in MP3 file")
+	if len(sylt) == 0 {
+		return nil, 0, errors.New("no SYLT frames found in MP3 file")
 	}
-	return payloads, nil
+	return sylt, tag.version, nil
 }
 
-var lineBreakRegex = regexp.MustCompile(`\s*[\r\n]\s*`)
+// readLines returns the lyric lines of a SYLT frame. See cleanEntries for joined.
+func readLines(frame []byte, version byte) (lines []LyricEntry, lang string, joined bool, err error) {
+	data, err := frameData(frame, version)
+	if err != nil {
+		return nil, "", false, err
+	}
+	entries, lang, err := parseSYLTFrame(data)
+	if err != nil {
+		return nil, "", false, err
+	}
+	lines, joined = cleanEntries(entries)
+	return lines, lang, joined, nil
+}
 
-// cleanEntries puts each text on one line and leaves out entries without text.
-func cleanEntries(entries []LyricEntry) []LyricEntry {
-	var cleaned []LyricEntry
-	for _, entry := range entries {
-		entry.Text = strings.TrimSpace(lineBreakRegex.ReplaceAllString(entry.Text, " "))
-		if entry.Text != "" {
-			cleaned = append(cleaned, entry)
+var (
+	lineBreakRegex = regexp.MustCompile(`\s*[\r\n]\s*`)
+	lineStartRegex = regexp.MustCompile(`^\s*[\r\n]`)
+)
+
+// cleanEntries puts each lyric line on one text line and leaves out lines without text. Files that time each word or syllable have a line break in front of the text that starts a new line. If there is one after the first entry, entries without it belong to the line before, and joined is true if there are any.
+func cleanEntries(entries []LyricEntry) (lines []LyricEntry, joined bool) {
+	marked := false
+	for i, entry := range entries {
+		marked = marked || i > 0 && lineStartRegex.MatchString(entry.Text)
+	}
+
+	var merged []LyricEntry
+	for i, entry := range entries {
+		if !marked || i == 0 || lineStartRegex.MatchString(entry.Text) {
+			merged = append(merged, entry)
+			continue
+		}
+		line := &merged[len(merged)-1]
+		if strings.TrimSpace(line.Text) == "" {
+			line.Ms = entry.Ms // the line break had its own entry
+		} else if strings.TrimSpace(entry.Text) != "" {
+			joined = true
+		}
+		line.Text += entry.Text
+	}
+
+	for _, line := range merged {
+		line.Text = strings.TrimSpace(lineBreakRegex.ReplaceAllString(line.Text, " "))
+		if line.Text != "" {
+			lines = append(lines, line)
 		}
 	}
-	return cleaned
+	return lines, joined
 }
 
 // formatLRC writes one LRC line per entry. It also counts the lines that parseLRC does not read back as the same entry, such as text with a word mark like <00:12.50>.
