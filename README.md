@@ -15,6 +15,8 @@
 - Read and display existing SYLT lyrics from MP3 files
 - Creates output files with " - sylt" suffix to preserve originals
 - Can also write plain lyrics (USLT) for players that ignore SYLT
+- Export the lyrics from an MP3 file to a new LRC file
+- Batch mode for a whole folder of songs
 
 > Still, backing up originals is recommended.
 
@@ -77,6 +79,14 @@ Run `go-sylt --help` for all options.
 
 > Currently `go-sylt` supports ID3v2.3 and ID3v2.4 tags only. For MP3 files with older or unsupported ID3 versions, please convert them to a supported version first. You can use tools like [Kid3](https://kid3.kde.org) for this purpose.
 
+### Batch mode
+
+```bash
+go-sylt [options] --batch <folder>
+```
+
+Every MP3 file directly in the folder gets the lyrics with the same name. `song.mp3` takes the first of `song.lrc`, `song.srt` and `song.vtt` that exists. Songs without lyrics and existing " - sylt" files are skipped. The command lists every song, and its exit code is 1 if a song failed.
+
 ### Examples
 
 ```bash
@@ -92,6 +102,20 @@ go-sylt --lang zho song.mp3 subtitles.vtt
 # Read existing SYLT lyrics from MP3 file and display
 go-sylt song.mp3
 ```
+
+### Export lyrics
+
+```bash
+# Save the lyrics to a new LRC file
+go-sylt --export song.mp3 lyrics.lrc
+
+# Print the lyrics as LRC
+go-sylt --export song.mp3
+```
+
+You can edit the LRC file and add it to the MP3 file again. An existing LRC file is never replaced. If the lyrics are timed by word, the export keeps only the start time of each line. If the MP3 file has lyrics in several languages, choose one with `--lang`.
+
+On Windows, give a file name instead of using `>`, because PowerShell can damage non-Latin text.
 
 ### Language codes
 

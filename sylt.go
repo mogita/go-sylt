@@ -87,6 +87,11 @@ func parseLyrics(content string, filename string) ([]LyricEntry, error) {
 // [mm:ss.xx] or <mm:ss.xx> are removed from the text. The [offset:ms] tag is
 // applied, and lines that cannot be parsed are reported on stderr.
 func parseLRC(content string) ([]LyricEntry, error) {
+	return parseLRCLines(content, warnLRCLine)
+}
+
+// parseLRCLines is parseLRC with its own handling of lines that cannot be parsed.
+func parseLRCLines(content string, warn func(number int)) ([]LyricEntry, error) {
 	const timestamp = `(\d+):(\d{1,2})(?:[.:](\d{1,3}))?`
 	leadingRegex := regexp.MustCompile(`^\[` + timestamp + `\]`)
 	// Square brackets without a fraction, as in "at [12:30]", are lyric text.
@@ -106,7 +111,7 @@ func parseLRC(content string) ([]LyricEntry, error) {
 		}
 		value, err := strconv.ParseInt(strings.ReplaceAll(m[1], " ", ""), 10, 32)
 		if err != nil {
-			warnLRCLine(i + 1)
+			warn(i + 1)
 			continue
 		}
 		offset = value
@@ -144,7 +149,7 @@ func parseLRC(content string) ([]LyricEntry, error) {
 			continue
 		}
 		if len(starts) == 0 || !valid {
-			warnLRCLine(i + 1)
+			warn(i + 1)
 			continue
 		}
 
