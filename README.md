@@ -17,17 +17,54 @@
 
 > Still, backing up originals is recommended.
 
-## Download
+## Install
 
-Visit the [Releases](https://github.com/mogita/go-sylt/releases) page for pre-compiled binaries.
-
-You can also build from source:
+macOS or Linux with [Homebrew](https://brew.sh):
 
 ```bash
-git clone https://github.com/mogita/go-sylt
-cd go-sylt
-go build
+brew install mogita/tap/go-sylt
 ```
+
+Windows with winget:
+
+```powershell
+winget install mogita.go-sylt
+```
+
+Windows with [Scoop](https://scoop.sh):
+
+```powershell
+scoop bucket add mogita https://github.com/mogita/scoop-bucket
+scoop install go-sylt
+```
+
+Debian and Ubuntu:
+
+```bash
+curl -1sLf https://dl.cloudsmith.io/public/mogita/go-sylt/cfg/setup/bash.deb.sh | sudo -E bash
+sudo apt install go-sylt
+```
+
+Fedora and RHEL:
+
+```bash
+curl -1sLf https://dl.cloudsmith.io/public/mogita/go-sylt/cfg/setup/bash.rpm.sh | sudo -E bash
+sudo dnf install go-sylt
+```
+
+Arch Linux, with the `.pkg.tar.zst` file from [Releases](https://github.com/mogita/go-sylt/releases):
+
+```bash
+sudo pacman -U ./go-sylt-*.pkg.tar.zst
+```
+
+Go 1.21 or above:
+
+```bash
+go install github.com/mogita/go-sylt@latest
+```
+
+Binaries for Linux, macOS and Windows are on the [Releases](https://github.com/mogita/go-sylt/releases) page.
 
 ## Usage
 
@@ -41,16 +78,16 @@ go-sylt [--lang <code>] <mp3_file> [lyrics_file]
 
 ```bash
 # Write SYLT lyrics to MP3 file
-./go-sylt song.mp3 lyrics.lrc
+go-sylt song.mp3 lyrics.lrc
 
 # Write lyrics and specify English language
-./go-sylt --lang eng song.mp3 lyrics.srt
+go-sylt --lang eng song.mp3 lyrics.srt
 
 # Write lyrics using VTT format in Chinese
-./go-sylt --lang zho song.mp3 subtitles.vtt
+go-sylt --lang zho song.mp3 subtitles.vtt
 
 # Read existing SYLT lyrics from MP3 file and display
-./go-sylt song.mp3
+go-sylt song.mp3
 ```
 
 ### Language codes
@@ -91,6 +128,7 @@ If you need to write a SYLT frame in another encoding, please open an issue desc
 ## Credits
 
 - [github.com/bogem/id3v2/v2](https://github.com/bogem/id3v2) - ID3v2 tag manipulation
+- Package repository hosting is graciously provided by [Cloudsmith](https://cloudsmith.com)
 
 
 ## Contributing
@@ -112,7 +150,9 @@ golangci-lint run
 
 ## Releasing
 
-Visit the [Releases](https://github.com/mogita/go-sylt/releases) page, create a release on the `main` branch with a tag in the format of `X.Y.Z` or `X.Y.Z-rc1`. The workflow will automatically build and upload the binaries.
+Visit the [Releases](https://github.com/mogita/go-sylt/releases) page, create a release on the `main` branch with a tag in the format of `vX.Y.Z` or `vX.Y.Z-rc1`. The workflow builds the binaries and publishes them to every package registry. Pre-releases only go to the Releases page.
+
+The workflow needs two repository secrets: `PACKAGES_TOKEN`, a classic GitHub token with the `public_repo` scope, and `CLOUDSMITH_API_KEY`.
 
 ## License
 

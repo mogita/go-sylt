@@ -1,0 +1,88 @@
+version: 2
+project_name: go-sylt
+
+builds:
+  - env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{ .Version }}
+    targets:
+      - linux_amd64
+      - linux_arm64
+      - linux_arm_7
+      - linux_386
+      - linux_riscv64
+      - darwin_amd64
+      - darwin_arm64
+      - windows_amd64
+      - windows_arm64
+      - windows_386
+
+archives:
+  - name_template: "{{ .ProjectName }}-{{ .Version }}-{{ .Os }}-{{ .Arch }}{{ with .Arm }}v{{ . }}{{ end }}"
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  use: github-native
+
+release:
+  prerelease: auto
+
+nfpms:
+  - file_name_template: "{{ .ConventionalFileName }}"
+    maintainer: mogita <mogita@users.noreply.github.com>
+    homepage: https://github.com/mogita/go-sylt
+    description: Read and write synced lyrics (SYLT) in MP3 files
+    license: MIT
+    formats: [deb, rpm, archlinux]
+
+# A cask would need a signed and notarized binary. GoReleaser v2 keeps this deprecated section.
+brews:
+  - directory: Formula
+    homepage: https://github.com/mogita/go-sylt
+    description: Read and write synced lyrics (SYLT) in MP3 files
+    license: MIT
+    test: |
+      assert_match version.to_s, shell_output("#{bin}/go-sylt --version")
+    skip_upload: auto
+    repository:
+      owner: mogita
+      name: homebrew-tap
+      token: "{{ .Env.PACKAGES_TOKEN }}"
+
+scoops:
+  - homepage: https://github.com/mogita/go-sylt
+    description: Read and write synced lyrics (SYLT) in MP3 files
+    license: MIT
+    skip_upload: auto
+    repository:
+      owner: mogita
+      name: scoop-bucket
+      token: "{{ .Env.PACKAGES_TOKEN }}"
+
+winget:
+  - publisher: mogita
+    publisher_url: https://github.com/mogita
+    homepage: https://github.com/mogita/go-sylt
+    short_description: Read and write synced lyrics (SYLT) in MP3 files
+    license: MIT
+    license_url: https://github.com/mogita/go-sylt/blob/main/LICENSE
+    skip_upload: auto
+    repository:
+      owner: mogita
+      name: winget-pkgs
+      branch: "go-sylt-{{ .Version }}"
+      token: "{{ .Env.PACKAGES_TOKEN }}"
+      pull_request:
+        enabled: true
+        base:
+          owner: microsoft
+          name: winget-pkgs
+          branch: master

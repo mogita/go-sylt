@@ -1,4 +1,4 @@
-module go-sylt
+module github.com/mogita/go-sylt
 
 go 1.21
 

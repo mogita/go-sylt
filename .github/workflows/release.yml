@@ -3,12 +3,11 @@ name: Release
 on:
   push:
     tags:
-      - '[0-9]+.[0-9]+.[0-9]+'
-      - '[0-9]+.[0-9]+.[0-9]+-*'
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+-*'
 
 permissions:
   contents: write
-  packages: write
 
 jobs:
   test:
@@ -108,8 +107,16 @@ jobs:
     needs: [test, lint]
     
     steps:
+    - name: Check secrets
+      env:
+        PACKAGES_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
+        CLOUDSMITH_API_KEY: ${{ secrets.CLOUDSMITH_API_KEY }}
+      run: test -n "$PACKAGES_TOKEN" && test -n "$CLOUDSMITH_API_KEY"
+
     - name: Check out code
       uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
 
     - name: Set up Go
       uses: actions/setup-go@v5
@@ -129,53 +136,22 @@ jobs:
     - name: Download dependencies
       run: go mod download
 
-    - name: Get version from tag
-      id: version
-      run: echo "VERSION=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
-
-    - name: Build binaries
-      run: |
-        VERSION=${{ steps.version.outputs.VERSION }}
-
-        # Create platform-specific directories
-        mkdir -p dist/linux-amd64 dist/linux-arm64 dist/darwin-amd64 dist/darwin-arm64 dist/windows-amd64 dist/windows-arm64
-
-        # Build for all platforms with version and platform injection
-        GOOS=linux GOARCH=amd64 go build -ldflags="-s -w -X main.version=$VERSION -X main.platform=linux/amd64" -o dist/linux-amd64/go-sylt .
-        GOOS=linux GOARCH=arm64 go build -ldflags="-s -w -X main.version=$VERSION -X main.platform=linux/arm64" -o dist/linux-arm64/go-sylt .
-        GOOS=darwin GOARCH=amd64 go build -ldflags="-s -w -X main.version=$VERSION -X main.platform=darwin/amd64" -o dist/darwin-amd64/go-sylt .
-        GOOS=darwin GOARCH=arm64 go build -ldflags="-s -w -X main.version=$VERSION -X main.platform=darwin/arm64" -o dist/darwin-arm64/go-sylt .
-        GOOS=windows GOARCH=amd64 go build -ldflags="-s -w -X main.version=$VERSION -X main.platform=windows/amd64" -o dist/windows-amd64/go-sylt.exe .
-        GOOS=windows GOARCH=arm64 go build -ldflags="-s -w -X main.version=$VERSION -X main.platform=windows/arm64" -o dist/windows-arm64/go-sylt.exe .
-
-    - name: Create archives
-      run: |
-        cd dist
-        VERSION=${{ steps.version.outputs.VERSION }}
-
-        # Create tar.gz archives for each binary
-        tar -czf go-sylt-$VERSION-linux-amd64.tar.gz -C linux-amd64 go-sylt
-        tar -czf go-sylt-$VERSION-linux-arm64.tar.gz -C linux-arm64 go-sylt
-        tar -czf go-sylt-$VERSION-darwin-amd64.tar.gz -C darwin-amd64 go-sylt
-        tar -czf go-sylt-$VERSION-darwin-arm64.tar.gz -C darwin-arm64 go-sylt
-        tar -czf go-sylt-$VERSION-windows-amd64.tar.gz -C windows-amd64 go-sylt.exe
-        tar -czf go-sylt-$VERSION-windows-arm64.tar.gz -C windows-arm64 go-sylt.exe
-
-        # List created files
-        ls -la *.tar.gz
-
-    - name: Create Release
-      uses: softprops/action-gh-release@v2
+    - name: Build and publish
+      uses: goreleaser/goreleaser-action@v7
       with:
-        files: |
-          dist/go-sylt-${{ steps.version.outputs.VERSION }}-linux-amd64.tar.gz
-          dist/go-sylt-${{ steps.version.outputs.VERSION }}-linux-arm64.tar.gz
-          dist/go-sylt-${{ steps.version.outputs.VERSION }}-darwin-amd64.tar.gz
-          dist/go-sylt-${{ steps.version.outputs.VERSION }}-darwin-arm64.tar.gz
-          dist/go-sylt-${{ steps.version.outputs.VERSION }}-windows-amd64.tar.gz
-          dist/go-sylt-${{ steps.version.outputs.VERSION }}-windows-arm64.tar.gz
-        generate_release_notes: true
-        draft: false
-        prerelease: ${{ contains(steps.version.outputs.VERSION, '-') }}
-        overwrite_files: true
-        token: ${{ secrets.GITHUB_TOKEN }}
+        version: '~> v2'
+        args: release --clean
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        PACKAGES_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
+
+    - name: Publish apt and dnf packages
+      if: ${{ !contains(github.ref_name, '-') }}
+      env:
+        CLOUDSMITH_API_KEY: ${{ secrets.CLOUDSMITH_API_KEY }}
+      run: |
+        for format in deb rpm; do
+          for file in dist/*."$format"; do
+            pipx run --spec cloudsmith-cli cloudsmith push "$format" mogita/go-sylt/any-distro/any-version "$file"
+          done
+        done

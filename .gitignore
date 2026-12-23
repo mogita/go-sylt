@@ -30,3 +30,4 @@ cover.html
 *.log
 __debug_bin*
 docs/
+dist/
