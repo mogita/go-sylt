@@ -142,6 +142,23 @@ func TestWriteOutput_Mode(t *testing.T) {
 	}
 }
 
+func TestLimitSharedAccess(t *testing.T) {
+	for mode, want := range map[os.FileMode]os.FileMode{
+		0600: 0600,
+		0640: 0600,
+		0660: 0600,
+		0644: 0644,
+		0664: 0644,
+		0666: 0666,
+		0755: 0755,
+		0604: 0600, // the old group had no access, and is now part of all other users
+	} {
+		if got := limitSharedAccess(mode); got != want {
+			t.Errorf("limitSharedAccess(%v) = %v, want %v", mode, got, want)
+		}
+	}
+}
+
 func TestWriteOutput_ReadOnlyExisting(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root can write to read-only files")

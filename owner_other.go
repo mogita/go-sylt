@@ -7,4 +7,5 @@ import (
 	"os"
 )
 
-func copyOwner(*os.File, fs.FileInfo) {}
+// copyOwner has nothing to do on systems without group permissions.
+func copyOwner(*os.File, fs.FileInfo) bool { return true }
