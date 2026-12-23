@@ -166,7 +166,13 @@ func TestCleanEntries(t *testing.T) {
 		{"line break after each line", []LyricEntry{{"One\n", 1}, {"Two\n", 2}}, []LyricEntry{{"One", 1}, {"Two", 2}}, false},
 		{"syllables", []LyricEntry{{"\nHel", 1}, {"lo", 2}, {" world", 3}, {"\nNew", 4}, {" line", 5}}, []LyricEntry{{"Hello world", 1}, {"New line", 4}}, true},
 		{"syllables without a first line break", []LyricEntry{{"Hel", 1}, {"lo", 2}, {"\nNew", 3}}, []LyricEntry{{"Hello", 1}, {"New", 3}}, true},
-		{"line break with its own entry", []LyricEntry{{"One", 1}, {"\n", 2}, {"Two", 3}}, []LyricEntry{{"One", 1}, {"Two", 3}}, false},
+		{"syllables with a line break after each line", []LyricEntry{{"Hel", 1}, {"lo", 2}, {" world\n", 3}, {"New", 4}, {" line", 5}}, []LyricEntry{{"Hello world", 1}, {"New line", 4}}, true},
+		{"syllables with a line break in its own entry", []LyricEntry{{"\nHel", 1}, {"lo", 2}, {"\n", 3}, {"New", 4}, {"\nLast", 5}}, []LyricEntry{{"Hello", 1}, {"New", 4}, {"Last", 5}}, true},
+		{"syllables after a space", []LyricEntry{{"\n ", 1}, {"Hel", 2}, {"lo", 3}, {"\nNew", 4}}, []LyricEntry{{"Hello", 2}, {"New", 4}}, true},
+		{"lines with an empty entry between them", []LyricEntry{{"One", 1}, {"Two", 2}, {"\n", 3}, {"Three", 4}}, []LyricEntry{{"One", 1}, {"Two", 2}, {"Three", 4}}, false},
+		{"lines with an empty entry at the end", []LyricEntry{{"One", 1}, {"Two", 2}, {"\n", 3}}, []LyricEntry{{"One", 1}, {"Two", 2}}, false},
+		{"line break after each line and an empty entry", []LyricEntry{{"One\n", 1}, {"\n", 2}, {"Two\n", 3}, {"Three\n", 4}}, []LyricEntry{{"One", 1}, {"Two", 3}, {"Three", 4}}, false},
+		{"line break only after the last line", []LyricEntry{{"One", 1}, {"Two", 2}, {"Three\n", 3}}, []LyricEntry{{"One", 1}, {"Two", 2}, {"Three", 3}}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

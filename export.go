@@ -116,24 +116,29 @@ func readLines(frame []byte, version byte) (lines []LyricEntry, lang string, joi
 var (
 	lineBreakRegex = regexp.MustCompile(`\s*[\r\n]\s*`)
 	lineStartRegex = regexp.MustCompile(`^\s*[\r\n]`)
+	lineEndRegex   = regexp.MustCompile(`[\r\n]\s*$`)
 )
 
-// cleanEntries puts each lyric line on one text line and leaves out lines without text. Files that time each word or syllable have a line break in front of the text that starts a new line. If there is one after the first entry, entries without it belong to the line before, and joined is true if there are any.
+// cleanEntries puts each lyric line on one text line and leaves out lines without text. Files that time each word or syllable mark a new line with a line break before or after the text. If there is one between two texts, the texts without it are joined, and joined is true if there are any. A line break elsewhere, such as in an entry that only clears the display, says nothing about the timing.
 func cleanEntries(entries []LyricEntry) (lines []LyricEntry, joined bool) {
-	marked := false
-	for i, entry := range entries {
-		marked = marked || i > 0 && lineStartRegex.MatchString(entry.Text)
+	marked, sawText, endsLine := false, false, false
+	for _, entry := range entries {
+		if strings.TrimSpace(entry.Text) == "" {
+			continue
+		}
+		marked = marked || endsLine || sawText && lineStartRegex.MatchString(entry.Text)
+		sawText, endsLine = true, lineEndRegex.MatchString(entry.Text)
 	}
 
 	var merged []LyricEntry
 	for i, entry := range entries {
-		if !marked || i == 0 || lineStartRegex.MatchString(entry.Text) {
+		if !marked || i == 0 || lineStartRegex.MatchString(entry.Text) || lineEndRegex.MatchString(entries[i-1].Text) {
 			merged = append(merged, entry)
 			continue
 		}
 		line := &merged[len(merged)-1]
 		if strings.TrimSpace(line.Text) == "" {
-			line.Ms = entry.Ms // the line break had its own entry
+			line.Ms = entry.Ms // the line starts with an entry without text
 		} else if strings.TrimSpace(entry.Text) != "" {
 			joined = true
 		}
