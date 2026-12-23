@@ -107,7 +107,7 @@ func TestProcessFiles_PreservesTag(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			mp3Path, lrcPath := writeTestInput(t, tt.tag+testAudio)
-			if err := processFiles(mp3Path, lrcPath, "eng"); err != nil {
+			if err := processFiles(mp3Path, lrcPath, options{lang: "eng"}); err != nil {
 				t.Fatalf("processFiles: %v", err)
 			}
 			outputPath := getOutputPath(mp3Path)
@@ -147,7 +147,7 @@ func TestReadSYLT_AfterMalformedFrame(t *testing.T) {
 	} {
 		t.Run(frame[:4], func(t *testing.T) {
 			mp3Path, lrcPath := writeTestInput(t, makeTag(4, 0, frame)+testAudio)
-			if err := processFiles(mp3Path, lrcPath, "eng"); err != nil {
+			if err := processFiles(mp3Path, lrcPath, options{lang: "eng"}); err != nil {
 				t.Fatalf("processFiles: %v", err)
 			}
 			if err := readSYLT(getOutputPath(mp3Path)); err != nil {
@@ -184,7 +184,7 @@ func TestProcessFiles_SYLTEncoding(t *testing.T) {
 			if err := os.WriteFile(lrcPath, []byte(lrc), 0644); err != nil {
 				t.Fatal(err)
 			}
-			if err := processFiles(mp3Path, lrcPath, "eng"); err != nil {
+			if err := processFiles(mp3Path, lrcPath, options{lang: "eng"}); err != nil {
 				t.Fatalf("processFiles: %v", err)
 			}
 			output, err := os.ReadFile(getOutputPath(mp3Path))
@@ -243,7 +243,7 @@ func TestProcessFiles_RejectsBadTag(t *testing.T) {
 			if err := os.WriteFile(outputPath, []byte("keep"), 0644); err != nil {
 				t.Fatal(err)
 			}
-			err := processFiles(mp3Path, lrcPath, "eng")
+			err := processFiles(mp3Path, lrcPath, options{lang: "eng"})
 			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 				t.Errorf("error = %v, want it to contain %q", err, tt.wantErr)
 			}
@@ -271,7 +271,7 @@ func TestProcessFiles_NamedPipe(t *testing.T) {
 	written := make(chan error, 1)
 	go func() { written <- os.WriteFile(mp3Path, []byte(makeTag(4, 0, frame)+audio), 0644) }()
 
-	if err := processFiles(mp3Path, lrcPath, "eng"); err != nil {
+	if err := processFiles(mp3Path, lrcPath, options{lang: "eng"}); err != nil {
 		t.Fatalf("processFiles: %v", err)
 	}
 	if err := <-written; err != nil {

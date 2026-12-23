@@ -179,7 +179,7 @@ func TestProcessFiles_OutputIsSymlink(t *testing.T) {
 		t.Skipf("symlinks are not available: %v", err)
 	}
 
-	if err := processFiles(mp3Path, lrcPath, "eng"); err != nil {
+	if err := processFiles(mp3Path, lrcPath, options{lang: "eng"}); err != nil {
 		t.Fatal(err)
 	}
 	info, err := os.Lstat(outputPath)

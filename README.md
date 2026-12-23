@@ -14,6 +14,7 @@
 - Configurable language codes (case-insensitive 3-letter ISO 639-2 codes, e.g. `eng`, `zho`, `und`)
 - Read and display existing SYLT lyrics from MP3 files
 - Creates output files with " - sylt" suffix to preserve originals
+- Can also write plain lyrics (USLT) for players that ignore SYLT
 
 > Still, backing up originals is recommended.
 
@@ -69,8 +70,10 @@ Binaries for Linux, macOS and Windows are on the [Releases](https://github.com/m
 ## Usage
 
 ```bash
-go-sylt [--lang <code>] <mp3_file> [lyrics_file]
+go-sylt [options] <mp3_file> [lyrics_file]
 ```
+
+Run `go-sylt --help` for all options.
 
 > Currently `go-sylt` supports ID3v2.3 and ID3v2.4 tags only. For MP3 files with older or unsupported ID3 versions, please convert them to a supported version first. You can use tools like [Kid3](https://kid3.kde.org) for this purpose.
 
@@ -104,6 +107,16 @@ go-sylt song.mp3
 - `und` — undetermined (default)
 
 For the full list, see the [ISO 639-2 language code list](https://www.loc.gov/standards/iso639-2/php/code_list.php).
+
+### Plain lyrics
+
+Some players ignore SYLT and show no lyrics. With `--uslt`, `go-sylt` also writes the lyrics as plain text without timestamps, in a USLT frame:
+
+```bash
+go-sylt --lang eng --uslt song.mp3 lyrics.lrc
+```
+
+Plain lyrics that the file already has in the same language are replaced, unless they have a description. All other plain lyrics stay as they are.
 
 ## Output
 

@@ -342,8 +342,14 @@ func getOutputPath(inputPath string) string {
 	return filepath.Join(dir, name+" - sylt"+ext)
 }
 
+// options are the command line options for adding lyrics.
+type options struct {
+	lang string
+	uslt bool
+}
+
 // processFiles handles the main logic
-func processFiles(mp3File, lyricsFile, lang string) error {
+func processFiles(mp3File, lyricsFile string, opts options) error {
 	// Check if files exist
 	if _, err := os.Stat(mp3File); os.IsNotExist(err) {
 		return fmt.Errorf("MP3 file not found: %s", mp3File)
@@ -390,9 +396,12 @@ func processFiles(mp3File, lyricsFile, lang string) error {
 	// Build SYLT payload
 	var payload []byte
 	if tag.version == 3 {
-		payload = buildSYLTEncoded(entries, lang, encodingUTF16BOM)
+		payload = buildSYLTEncoded(entries, opts.lang, encodingUTF16BOM)
 	} else {
-		payload = buildSYLT(entries, lang)
+		payload = buildSYLT(entries, opts.lang)
+	}
+	if opts.uslt {
+		tag.addUSLT(entries, opts.lang)
 	}
 	newTag, err := tag.withSYLT(payload)
 	if err != nil {

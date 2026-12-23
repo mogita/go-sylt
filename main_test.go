@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"flag"
 	"os"
 	"os/exec"
 	"runtime/debug"
@@ -16,6 +17,17 @@ func TestMain(m *testing.M) {
 		return
 	}
 	os.Exit(m.Run())
+}
+
+// runCLI runs the real command and returns what it printed and its exit code.
+func runCLI(t *testing.T, args ...string) (stdout, stderr string, code int) {
+	t.Helper()
+	var outBuf, errBuf bytes.Buffer
+	cmd := exec.Command(os.Args[0], args...)
+	cmd.Env = append(os.Environ(), "GO_SYLT_TEST_MAIN=1")
+	cmd.Stdout, cmd.Stderr = &outBuf, &errBuf
+	_ = cmd.Run() // callers check the exit code
+	return outBuf.String(), errBuf.String(), cmd.ProcessState.ExitCode()
 }
 
 func TestHelp(t *testing.T) {
@@ -35,23 +47,38 @@ func TestHelp(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var stdout, stderr bytes.Buffer
-			cmd := exec.Command(os.Args[0], tt.args...)
-			cmd.Env = append(os.Environ(), "GO_SYLT_TEST_MAIN=1")
-			cmd.Stdout, cmd.Stderr = &stdout, &stderr
-			_ = cmd.Run() // the exit code is checked below
-			if code := cmd.ProcessState.ExitCode(); code != tt.wantCode {
+			stdout, stderr, code := runCLI(t, tt.args...)
+			if code != tt.wantCode {
 				t.Errorf("exit code = %d, want %d", code, tt.wantCode)
 			}
 			for _, out := range []struct{ name, got, want string }{
-				{"stdout", stdout.String(), tt.wantStdout},
-				{"stderr", stderr.String(), tt.wantStderr},
+				{"stdout", stdout, tt.wantStdout},
+				{"stderr", stderr, tt.wantStderr},
 			} {
 				if (out.want == "") != (out.got == "") || !strings.Contains(out.got, out.want) {
 					t.Errorf("%s = %q, want it to contain %q", out.name, out.got, out.want)
 				}
 			}
 		})
+	}
+}
+
+func TestCheckFlags(t *testing.T) {
+	original := flag.CommandLine
+	t.Cleanup(func() { flag.CommandLine = original })
+	flag.CommandLine = flag.NewFlagSet("go-sylt", flag.ContinueOnError)
+	flag.String("lang", "und", "")
+	flag.String("o", "", "")
+	flag.Bool("batch", false, "")
+	if err := flag.CommandLine.Parse([]string{"--lang", "eng", "-o", "x.mp3"}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := checkFlags("here", "lang", "o"); err != nil {
+		t.Errorf("checkFlags() error = %v, want nil", err)
+	}
+	if err := checkFlags("here", "lang"); err == nil || err.Error() != "-o cannot be used here" {
+		t.Errorf("checkFlags() error = %v, want %q", err, "-o cannot be used here")
 	}
 }
 
