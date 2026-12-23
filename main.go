@@ -13,12 +13,8 @@ import (
 var version = "dev"
 
 // buildVersion falls back to the module version, which go install records.
-func buildVersion() string {
-	if version != "dev" {
-		return version
-	}
-	info, ok := debug.ReadBuildInfo()
-	if !ok || info.Main.Version == "" || info.Main.Version == "(devel)" {
+func buildVersion(info *debug.BuildInfo, ok bool) string {
+	if version != "dev" || !ok || info.Main.Version == "" || info.Main.Version == "(devel)" {
 		return version
 	}
 	return strings.TrimPrefix(info.Main.Version, "v")
@@ -32,7 +28,7 @@ func main() {
 	flag.Parse()
 
 	if showVersion {
-		fmt.Printf("go-sylt version %s %s/%s\n", buildVersion(), runtime.GOOS, runtime.GOARCH)
+		fmt.Printf("go-sylt version %s %s/%s\n", buildVersion(debug.ReadBuildInfo()), runtime.GOOS, runtime.GOARCH)
 		os.Exit(0)
 	}
 
