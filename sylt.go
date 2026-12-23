@@ -382,16 +382,7 @@ func processFiles(mp3File, lyricsFile, lang string) error {
 		return fmt.Errorf("failed to build ID3 tag: %v", err)
 	}
 
-	out, err := os.Create(outputPath)
-	if err != nil {
-		return fmt.Errorf("failed to create output MP3 file: %v", err)
-	}
-	err = writeMP3(out, newTag, audio)
-	if closeErr := out.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		os.Remove(outputPath)
+	if err := writeOutput(outputPath, newTag, audio); err != nil {
 		return fmt.Errorf("failed to write output MP3 file: %v", err)
 	}
 
