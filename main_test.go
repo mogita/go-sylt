@@ -30,7 +30,7 @@ func runCLI(t *testing.T, args ...string) (stdout, stderr string, code int) {
 	return outBuf.String(), errBuf.String(), cmd.ProcessState.ExitCode()
 }
 
-func TestHelp(t *testing.T) {
+func TestCommandLine(t *testing.T) {
 	const repo = "https://github.com/mogita/go-sylt"
 	tests := []struct {
 		name       string
@@ -42,6 +42,9 @@ func TestHelp(t *testing.T) {
 		{"-h", []string{"-h"}, 0, repo, ""},
 		{"--help", []string{"--help"}, 0, repo, ""},
 		{"no arguments", nil, 1, "", repo},
+		{"--version", []string{"--version"}, 0, "go-sylt version ", ""},
+		{"missing MP3 file", []string{"missing.mp3"}, 1, "", "MP3 file not found: missing.mp3"},
+		{"invalid language", []string{"--lang", "english", "a.mp3", "a.lrc"}, 1, "", "exactly 3 characters"},
 		{"unknown option", []string{"--bogus"}, 2, "", helpHint},
 		{"options after the files", []string{"a.mp3", "a.lrc", "--lang", "eng"}, 1, "", helpHint},
 	}

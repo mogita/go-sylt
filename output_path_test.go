@@ -102,6 +102,7 @@ func TestOutputPath_Refused(t *testing.T) {
 		{name: "folder", output: "folder", want: notRegular},
 		{name: "device", output: os.DevNull, want: notRegular},
 		{name: "pipe", output: "new.mp3", want: notRegular, prepare: outputPathFIFO},
+		{name: "file instead of a folder", output: "song.mp3/new.mp3", want: "not a directory"},
 		{name: "missing folder", output: "missing/new.mp3", want: "output folder not found: "},
 		{name: "missing folder with a slash", output: "missing/", want: "output folder not found: "},
 		{name: "in place, input is the lyrics", mp3: "song.lrc", want: isLyrics},
