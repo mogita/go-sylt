@@ -6,6 +6,7 @@ builds:
       - CGO_ENABLED=0
     flags:
       - -trimpath
+    mod_timestamp: "{{ .CommitTimestamp }}"
     ldflags:
       - -s -w -X main.version={{ .Version }}
     targets:
@@ -22,6 +23,13 @@ builds:
 
 archives:
   - name_template: "{{ .ProjectName }}-{{ .Version }}-{{ .Os }}-{{ .Arch }}{{ with .Arm }}v{{ . }}{{ end }}"
+    files:
+      - src: LICENSE
+        info:
+          mtime: "{{ .CommitDate }}"
+      - src: README.md
+        info:
+          mtime: "{{ .CommitDate }}"
     format_overrides:
       - goos: windows
         formats: [zip]
@@ -37,12 +45,13 @@ release:
   replace_existing_artifacts: true
 
 nfpms:
-  - file_name_template: "{{ .ConventionalFileName }}"
+  - file_name_template: '{{ replace .ConventionalFileName "~" "." }}'
     maintainer: mogita <mogita@users.noreply.github.com>
     homepage: https://github.com/mogita/go-sylt
     description: Read and write synced lyrics (SYLT) in MP3 files
     license: MIT
     formats: [deb, rpm, archlinux]
+    mtime: "{{ .CommitDate }}"
 
 # A cask would need a signed and notarized binary. GoReleaser v2 keeps this deprecated section.
 brews:
