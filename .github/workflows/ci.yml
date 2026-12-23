@@ -109,8 +109,11 @@ jobs:
     - name: Download dependencies
       run: go mod download
 
-    - name: Build
-      run: go build -ldflags="-X main.version=dev-ci -X main.platform=linux/amd64" -v ./...
+    - name: Build all packages without publishing
+      uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+      with:
+        version: v2.20.7
+        args: release --snapshot --clean
 
   coverage-finish:
     name: Coverage Finish

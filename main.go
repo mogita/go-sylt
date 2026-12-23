@@ -4,13 +4,21 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"runtime"
+	"runtime/debug"
+	"strings"
 )
 
-// Build-time variables set via -ldflags
-var (
-	version  = "dev"
-	platform = "unknown"
-)
+// Build-time variable set via -ldflags
+var version = "dev"
+
+// buildVersion falls back to the module version, which go install records.
+func buildVersion(info *debug.BuildInfo, ok bool) string {
+	if version != "dev" || !ok || info.Main.Version == "" || info.Main.Version == "(devel)" {
+		return version
+	}
+	return strings.TrimPrefix(info.Main.Version, "v")
+}
 
 func main() {
 	var lang string
@@ -20,7 +28,7 @@ func main() {
 	flag.Parse()
 
 	if showVersion {
-		fmt.Printf("go-sylt version %s %s\n", version, platform)
+		fmt.Printf("go-sylt version %s %s/%s\n", buildVersion(debug.ReadBuildInfo()), runtime.GOOS, runtime.GOARCH)
 		os.Exit(0)
 	}
 
