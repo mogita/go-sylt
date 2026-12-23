@@ -43,14 +43,12 @@ func updateInPlace(path string, entries []LyricEntry, opts options) error {
 // inPlaceTarget checks the MP3 file and returns its path. For a symlink that is the file behind it, so that every run on the same file uses the same second file.
 func inPlaceTarget(path string) (string, error) {
 	// On Windows, EvalSymlinks fails if a parent folder cannot be listed, so it is only used where it is needed.
-	link, err := os.Lstat(path)
-	if err == nil && link.Mode()&fs.ModeSymlink != 0 {
-		path, err = filepath.EvalSymlinks(path)
+	info, err := os.Lstat(path)
+	if err == nil && info.Mode()&fs.ModeSymlink != 0 {
+		if path, err = filepath.EvalSymlinks(path); err == nil {
+			info, err = os.Stat(path)
+		}
 	}
-	if err != nil {
-		return "", err
-	}
-	info, err := os.Stat(path)
 	if err != nil {
 		return "", err
 	}
