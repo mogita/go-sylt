@@ -76,6 +76,8 @@ The tool creates a new MP3 file with the same name as the input file but with " 
 
 ## Encoding
 
+Lyrics files must be UTF-8, or UTF-16 with a BOM.
+
 When writing SYLT frames, `go-sylt` always uses:
 
 - **Text encoding:** UTF-8 (ID3v2 encoding byte `0x03`)

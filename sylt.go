@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -56,20 +57,28 @@ func normalizeLanguageCode(lang string) (string, error) {
 	return lower, nil
 }
 
-// parseLyrics detects format and parses lyrics file
+// parseLyrics detects format and parses lyrics file, sorted by timestamp as the ID3v2 spec asks of SYLT.
 func parseLyrics(content string, filename string) ([]LyricEntry, error) {
 	ext := strings.ToLower(filepath.Ext(filename))
 
+	var entries []LyricEntry
+	var err error
 	switch ext {
 	case ".lrc":
-		return parseLRC(content)
+		entries, err = parseLRC(content)
 	case ".srt":
-		return parseSRT(content)
+		entries, err = parseSRT(content)
 	case ".vtt":
-		return parseVTT(content)
+		entries, err = parseVTT(content)
 	default:
 		return nil, fmt.Errorf("unsupported file format: %s (supported: .lrc, .srt, .vtt)", ext)
 	}
+	if err != nil {
+		return nil, err
+	}
+
+	sort.SliceStable(entries, func(i, j int) bool { return entries[i].Ms < entries[j].Ms })
+	return entries, nil
 }
 
 // parseLRC parses LRC format. Lines may contain one or more leading
@@ -288,6 +297,9 @@ func processFiles(mp3File, lyricsFile, lang string) error {
 	if _, err := os.Stat(mp3File); os.IsNotExist(err) {
 		return fmt.Errorf("MP3 file not found: %s", mp3File)
 	}
+	if err := checkMP3Input(mp3File); err != nil {
+		return err
+	}
 	if _, err := os.Stat(lyricsFile); os.IsNotExist(err) {
 		return fmt.Errorf("lyrics file not found: %s", lyricsFile)
 	}
@@ -298,8 +310,13 @@ func processFiles(mp3File, lyricsFile, lang string) error {
 		return fmt.Errorf("failed to read lyrics file: %v", err)
 	}
 
+	text, err := decodeLyrics(content)
+	if err != nil {
+		return fmt.Errorf("failed to decode lyrics file %s: %v", lyricsFile, err)
+	}
+
 	// Parse lyrics
-	entries, err := parseLyrics(string(content), lyricsFile)
+	entries, err := parseLyrics(text, lyricsFile)
 	if err != nil {
 		return fmt.Errorf("failed to parse lyrics: %v", err)
 	}
