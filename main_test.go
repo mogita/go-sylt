@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"flag"
 	"os"
 	"os/exec"
 	"runtime/debug"
@@ -58,11 +57,10 @@ func TestCommandLine(t *testing.T) {
 		{"no arguments", nil, 1, "", repo},
 		{"--version", []string{"--version"}, 0, "go-sylt version ", ""},
 		{"missing MP3 file", []string{"missing.mp3"}, 1, "", "MP3 file not found: missing.mp3"},
-		{"invalid language", []string{"--lang", "english", "a.mp3", "a.lrc"}, 1, "", "exactly 3 characters"},
+		{"invalid language", []string{"--lang", "english", "a.mp3", "a.lrc"}, 1, "", "language code must be"},
 		{"unknown option", []string{"--bogus"}, 1, "", helpHint},
 		{"unknown log level", []string{"--logging", "debug", "missing.mp3"}, 1, "", "must be one of none, error, warning, info"},
 		{"no messages", []string{"--logging", "none", "missing.mp3"}, 1, "", ""},
-		{"options after the files", []string{"a.mp3", "a.lrc", "--lang", "eng"}, 1, "", helpHint},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -79,25 +77,6 @@ func TestCommandLine(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-func TestCheckFlags(t *testing.T) {
-	original := flag.CommandLine
-	t.Cleanup(func() { flag.CommandLine = original })
-	flag.CommandLine = flag.NewFlagSet("go-sylt", flag.ContinueOnError)
-	flag.String("lang", "und", "")
-	flag.String("o", "", "")
-	flag.Bool("batch", false, "")
-	if err := flag.CommandLine.Parse([]string{"--lang", "eng", "-o", "x.mp3"}); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := checkFlags("here", "lang", "o"); err != nil {
-		t.Errorf("checkFlags() error = %v, want nil", err)
-	}
-	if err := checkFlags("here", "lang"); err == nil || err.Error() != "-o cannot be used here" {
-		t.Errorf("checkFlags() error = %v, want %q", err, "-o cannot be used here")
 	}
 }
 

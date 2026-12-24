@@ -67,7 +67,7 @@ func TestUSLT_Text(t *testing.T) {
 				t.Fatalf("output without the flag has no SYLT frame at the end: %q", without)
 			}
 
-			got := usltProcess(t, tt.tag+testAudio, lrc, options{lang: "eng", uslt: true})
+			got := usltProcess(t, tt.tag+testAudio, lrc, options{lang: "eng", plainText: true})
 			if want := makeTag(tt.version, 0, tt.frames+tt.want+sylt+padding) + testAudio; got != want {
 				t.Errorf("output differs\n got %q\nwant %q", got, want)
 			}
@@ -128,7 +128,7 @@ func TestUSLT_Existing(t *testing.T) {
 			if tt.version == 3 {
 				uslt = usltFrameV23
 			}
-			output := usltProcess(t, makeTag(tt.version, 0, usltTitle+tt.frame+usltArtist)+testAudio, testLRC, options{lang: "eng", uslt: true})
+			output := usltProcess(t, makeTag(tt.version, 0, usltTitle+tt.frame+usltArtist)+testAudio, testLRC, options{lang: "eng", plainText: true})
 			tag, _, err := parseTag(strings.NewReader(output))
 			if err != nil {
 				t.Fatal(err)
@@ -163,17 +163,16 @@ func TestUSLT_CommandLine(t *testing.T) {
 		wantCode   int
 	}{
 		{[]string{mp3Path, lrcPath}, getOutputPath(mp3Path) + "\n", "added 1 lines in language und\n", 0},
-		{[]string{"--lang", "eng", "--uslt", mp3Path, lrcPath}, getOutputPath(mp3Path) + "\n", "added 1 lines in language eng\n", 0},
-		{[]string{"--uslt", mp3Path}, "", "Error: --uslt cannot be used when showing lyrics\n" + helpHint, 1},
+		{[]string{"--lang", "eng", "--with-plain-text", mp3Path, lrcPath}, strings.Replace(getOutputPath(mp3Path), "sylt.", "sylt-1.", 1) + "\n", "added 1 lines in language eng\n", 0},
 	} {
 		stdout, stderr, code := runCLI(t, tt.args...)
 		if stdout != tt.wantStdout || stderr != tt.wantStderr || code != tt.wantCode {
 			t.Errorf("%q: got %q, %q, %d\nwant %q, %q, %d", tt.args, stdout, stderr, code, tt.wantStdout, tt.wantStderr, tt.wantCode)
 		}
 	}
-	got, err := os.ReadFile(getOutputPath(mp3Path))
+	got, err := os.ReadFile(strings.Replace(getOutputPath(mp3Path), "sylt.", "sylt-1.", 1))
 	if err != nil || !strings.Contains(string(got), usltFrame) {
-		t.Errorf("--uslt wrote no USLT frame: %q, %v", got, err)
+		t.Errorf("--with-plain-text wrote no USLT frame: %q, %v", got, err)
 	}
 }
 

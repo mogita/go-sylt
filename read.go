@@ -1,33 +1,34 @@
 package main
 
 import (
-	"errors"
 	"fmt"
-	"io/fs"
-	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 )
 
-// exportLRC returns the lyrics in one language as LRC. Unless langGiven is set, the MP3 file must have lyrics in one language only.
-func exportLRC(mp3File, lang string, langGiven bool, msg *messages) (string, error) {
+// lyrics are the lyrics of a song in one language.
+type lyrics struct {
+	lines       []LyricEntry
+	timedByWord bool // the song has a time for each word or syllable
+	frames      int  // number of SYLT frames, of which the last one is used
+}
+
+// findLyrics returns the lyrics of an MP3 file by language, and the languages in their original order. If lang is set, problems with other languages do not make the result incomplete.
+func findLyrics(mp3File, lang string, msg *messages) (langs []string, found map[string]lyrics, err error) {
 	frames, version, err := readSYLTFrames(mp3File, msg)
 	if err != nil {
-		return "", err
+		return nil, nil, err
 	}
 
-	lang = strings.ToLower(lang)
-	var langs []string
-	count := map[string]int{}
-	newest := map[string][]LyricEntry{}
-	timedByWord := map[string]bool{}
+	found = map[string]lyrics{}
 	unreadable := false
 	for i, frame := range frames {
-		entries, frameLang, joined, complete, err := readLines(frame, version)
-		frameLang = strings.ToLower(frameLang)
-		wanted := !langGiven || frameLang == "" || frameLang == lang
+		lines, frameLang, joined, complete, err := readLines(frame, version)
+		if frameLang, _ = normalizeLanguageCode(frameLang); frameLang == "" {
+			frameLang = defaultLang
+		}
+		wanted := lang == "" || frameLang == lang
 		if err != nil {
 			unreadable = msg.skipFrame(i+1, err, wanted) || unreadable
 			continue
@@ -35,36 +36,45 @@ func exportLRC(mp3File, lang string, langGiven bool, msg *messages) (string, err
 		if !complete && wanted {
 			msg.leaveOut("SYLT frame %d is cut off", i+1)
 		}
-		if len(entries) == 0 {
+		if len(lines) == 0 {
 			msg.warn("skipped SYLT frame %d: it has no text", i+1)
 			continue
 		}
-		if count[frameLang] == 0 {
+		if found[frameLang].frames == 0 {
 			langs = append(langs, frameLang)
 		}
-		count[frameLang]++
-		newest[frameLang], timedByWord[frameLang] = entries, joined
+		found[frameLang] = lyrics{lines, joined, found[frameLang].frames + 1}
 	}
 
+	if len(langs) == 0 || lang != "" && found[lang].frames == 0 && unreadable {
+		return nil, nil, noFrameError(mp3File, unreadable)
+	}
+	return langs, found, nil
+}
+
+// readLRC returns the lyrics in one language as LRC. If lang is empty, the MP3 file must have lyrics in one language only.
+func readLRC(mp3File, lang string, msg *messages) (string, error) {
+	langs, found, err := findLyrics(mp3File, lang, msg)
+	if err != nil {
+		return "", err
+	}
 	switch {
-	case len(langs) == 0 || langGiven && count[lang] == 0 && unreadable:
-		return "", noFrameError(mp3File, unreadable)
-	case langGiven && count[lang] == 0:
-		return "", fmt.Errorf("%w in language %q (found: %s)", errNoLyrics, lang, strings.Join(langs, ", "))
-	case !langGiven && len(langs) > 1:
-		return "", fmt.Errorf("the MP3 file has lyrics in several languages, choose one with --lang: %s", strings.Join(langs, ", "))
-	case !langGiven:
+	case lang == "" && len(langs) > 1:
+		return "", fmt.Errorf("the lyrics are in several languages, choose one with --lang: %s", strings.Join(langs, ", "))
+	case lang == "":
 		lang = langs[0]
-	}
-	if count[lang] > 1 {
-		msg.warn("the MP3 file has %d SYLT frames in language %s, using the last one", count[lang], lang)
+	case found[lang].frames == 0:
+		return "", fmt.Errorf("%w in language %s (found: %s)", errNoLyrics, lang, strings.Join(langs, ", "))
 	}
 
-	if timedByWord[lang] {
+	song := found[lang]
+	if song.frames > 1 {
+		msg.warn("the MP3 file has %d SYLT frames in language %s, using the last one", song.frames, lang)
+	}
+	if song.timedByWord {
 		msg.warn("the lyrics are timed by word, but LRC keeps only the start time of each line")
 	}
-
-	lrc, changed := formatLRC(newest[lang])
+	lrc, changed := formatLRC(song.lines)
 	if changed > 0 {
 		msg.warn("%d line(s) will change when they are written again, because LRC cannot store their text", changed)
 	}
@@ -133,27 +143,4 @@ func formatLRC(entries []LyricEntry) (lrc string, changed int) {
 		}
 	}
 	return b.String(), changed
-}
-
-// writeLRC creates the LRC file. It never replaces an existing file, because that is probably the user's own lyrics file.
-func writeLRC(path, lrc string) error {
-	if !strings.EqualFold(filepath.Ext(path), ".lrc") {
-		return fmt.Errorf("the lyrics can only be exported to a .lrc file: %s", path)
-	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0666)
-	if errors.Is(err, fs.ErrExist) {
-		return fmt.Errorf("the LRC file already exists: %s", path)
-	}
-	if err != nil {
-		return fmt.Errorf("failed to create LRC file: %v", err)
-	}
-	_, err = f.WriteString(lrc)
-	if closeErr := f.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		_ = os.Remove(path)
-		return fmt.Errorf("failed to write LRC file: %v", err)
-	}
-	return nil
 }

@@ -10,14 +10,13 @@
 
 ## Features
 
-- Supported input formats: LRC, SRT, and VTT, recognized by their content
-- Configurable language codes (case-insensitive 3-letter ISO 639-2 codes, e.g. `eng`, `zho`, `und`)
-- Read and display existing SYLT lyrics from MP3 files
-- Creates output files with " - sylt" suffix to preserve originals
-- Can also write plain lyrics (USLT) for players that ignore SYLT
-- Export the lyrics from an MP3 file to a new LRC file
-- Batch mode for a whole folder of songs
-- Choose another output path with `-o`, or update the MP3 itself with `--in-place`
+- Prints the synced lyrics of an MP3 file as LRC
+- Adds lyrics from LRC, SRT and WebVTT files, recognized by their content
+- Handles one song, or a folder with many songs
+- Never changes the original song, unless you ask for it
+- Supports lyrics in several languages
+- Can also store plain lyrics (USLT) for players that ignore SYLT
+- Works in pipes and scripts, with clear exit codes
 
 > Still, backing up originals is recommended.
 
@@ -73,121 +72,22 @@ Binaries for Linux, macOS and Windows are on the [Releases](https://github.com/m
 ## Usage
 
 ```bash
-go-sylt [options] <mp3_file> [lyrics_file]
-```
-
-Run `go-sylt --help` for all options.
-
-> Currently `go-sylt` supports ID3v2.3 and ID3v2.4 tags only. For MP3 files with older or unsupported ID3 versions, please convert them to a supported version first. You can use tools like [Kid3](https://kid3.kde.org) for this purpose.
-
-### Batch mode
-
-```bash
-go-sylt [options] --batch <folder>
-```
-
-Every MP3 file directly in the folder gets the lyrics with the same name. `song.mp3` takes the first of `song.lrc`, `song.srt` and `song.vtt` that exists. Songs without lyrics and existing " - sylt" files are skipped. The path of each new file goes to stdout, everything else to stderr. If only some songs fail, the exit code is 4.
-
-### Messages and exit codes
-
-Results go to stdout: the lyrics, or the path of each new file. Everything else goes to stderr. `--logging` with `none`, `error`, `warning` or `info` (default) sets how much that is.
-
-| Exit code | Meaning |
-| --- | --- |
-| 0 | Success |
-| 1 | Error, there is no result |
-| 3 | No lyrics found |
-| 4 | Incomplete: there is a result, but something is missing, such as lyric lines that cannot be read |
-
-If Ctrl-C or a termination signal ends `go-sylt`, no half-written file stays behind.
-
-### Examples
-
-```bash
-# Write SYLT lyrics to MP3 file
-go-sylt song.mp3 lyrics.lrc
-
-# Write lyrics and specify English language
-go-sylt --lang eng song.mp3 lyrics.srt
-
-# Write lyrics using VTT format in Chinese
-go-sylt --lang zho song.mp3 subtitles.vtt
-
-# Read existing SYLT lyrics from MP3 file and display
+# Print the lyrics of a song
 go-sylt song.mp3
+
+# Add English lyrics to a copy of the song: "song - sylt.mp3"
+go-sylt --lang eng song.mp3 song.lrc
+
+# Add the lyrics to the song itself
+go-sylt -o song.mp3 --lang eng song.mp3 song.lrc
+
+# Add lyrics to a copy of each song that has a lyrics file with the same name
+go-sylt --lang eng Album
 ```
 
-### Export lyrics
+The [usage guide](USAGE.md) explains all options, pipes, exit codes and supported files. `go-sylt --help` shows a summary.
 
-```bash
-# Save the lyrics to a new LRC file
-go-sylt --export song.mp3 lyrics.lrc
-
-# Print the lyrics as LRC
-go-sylt --export song.mp3
-```
-
-You can edit the LRC file and add it to the MP3 file again. An existing LRC file is never replaced. If the lyrics are timed by word, the export keeps only the start time of each line. If the MP3 file has lyrics in several languages, choose one with `--lang`.
-
-On Windows, give a file name instead of using `>`, because PowerShell can damage non-Latin text.
-
-### Language codes
-
-`--lang` accepts any 3-letter ISO 639-2 code and is case-insensitive (`ENG`, `Eng`, and `eng` are all accepted and stored as `eng`). Common values:
-
-- `eng` — English
-- `zho` — Chinese
-- `jpn` — Japanese
-- `kor` — Korean
-- `spa` — Spanish
-- `fra` — French
-- `deu` — German
-- `und` — undetermined (default)
-
-For the full list, see the [ISO 639-2 language code list](https://www.loc.gov/standards/iso639-2/php/code_list.php).
-
-An MP3 file can have lyrics in several languages. New lyrics replace the ones that the file already has in the same language, unless those have a description.
-
-### Plain lyrics
-
-Some players ignore SYLT and show no lyrics. With `--uslt`, `go-sylt` also writes the lyrics as plain text without timestamps, in a USLT frame:
-
-```bash
-go-sylt --lang eng --uslt song.mp3 lyrics.lrc
-```
-
-Plain lyrics that the file already has in the same language are replaced, unless they have a description. All other plain lyrics stay as they are.
-
-## Output
-
-The tool creates a new MP3 file with the same name as the input file but with " - sylt" appended before the extension. For example:
-
-- Input: `song.mp3` → Output: `song - sylt.mp3`
-
-Use `-o` to choose another path, or `--in-place` to update the input file itself:
-
-```bash
-go-sylt -o tagged/song.mp3 song.mp3 lyrics.lrc
-go-sylt --in-place song.mp3 lyrics.lrc
-```
-
-`-o` never replaces an existing file, and the folder must already exist.
-
-`--in-place` first writes the complete new version to `song.mp3.go-sylt.tmp`, then copies it into the MP3 file. The MP3 stays the same file, so it keeps its permissions, links and Finder tags. If something goes wrong before the last step, for example because the disk is full, the MP3 file stays unchanged. If the computer crashes during the last step, the MP3 file can be damaged, but the `.tmp` file is complete. The next run then tells you what to do.
-
-## Encoding
-
-Lyrics files must be UTF-8, or UTF-16 with a BOM.
-
-When writing SYLT frames, `go-sylt` always uses:
-
-- **Text encoding:** UTF-16 with BOM (ID3v2 encoding byte `0x01`) in ID3v2.3 tags, UTF-8 (`0x03`) in ID3v2.4 tags
-- **Timestamp format:** absolute milliseconds (`0x02`)
-- **Content type:** lyrics (`0x01`)
-
-ID3v2.3 does not define UTF-8. The tag version of the input file never changes, and a file without a tag gets an ID3v2.4 tag. When reading SYLT frames, all four ID3v2 text encodings are supported (ISO-8859-1, UTF-16 with BOM, UTF-16 big-endian, UTF-8) so files written by other tools are readable.
-
-If you need to write a SYLT frame in another encoding, please open an issue describing your use case.
+> `go-sylt` supports ID3v2.3 and ID3v2.4 tags. Convert older tags first, for example with [Kid3](https://kid3.kde.org).
 
 ## Credits
 

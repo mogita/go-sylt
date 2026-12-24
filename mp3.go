@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"os"
 )
 
 // audioProbeSize is how much audio go-sylt reads to recognize a file.
@@ -49,6 +50,18 @@ func checkAudio(path string, tag id3Tag, audio *bufio.Reader) error {
 		return fmt.Errorf("not an MP3 file: %s", path)
 	}
 	return nil
+}
+
+// isMP3 reports whether the file at path is an MP3 file, even one with a damaged tag.
+func isMP3(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+	tag, audio, err := parseTag(f)
+	// Only a file that starts with a tag can cause an error here.
+	return err != nil || checkAudio(path, tag, audio) == nil
 }
 
 // hasMP3Frame reports whether data contains two MP3 frames in a row, or starts with one frame and ends before the next.

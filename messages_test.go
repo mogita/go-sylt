@@ -59,7 +59,7 @@ func TestMessages_ExitCode(t *testing.T) {
 // A result that cannot be written is an error, as on a full disk.
 func TestCommandLine_StdoutFails(t *testing.T) {
 	mp3Path, lrcPath := writeTestInput(t, makeTag(4, 0, testSYLTFrame)+testAudio)
-	for _, args := range [][]string{{mp3Path}, {"--export", mp3Path}, {"--version"}, {"--help"}, {mp3Path, lrcPath}} {
+	for _, args := range [][]string{{mp3Path}, {"--list-languages", mp3Path}, {"--version"}, {"--help"}, {mp3Path, lrcPath}, {"-o", "-", mp3Path, lrcPath}} {
 		readOnly, err := os.Open(lrcPath)
 		if err != nil {
 			t.Fatal(err)

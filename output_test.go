@@ -7,9 +7,15 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"testing/iotest"
 )
+
+// getOutputPath returns the first automatic name for a song, in the folder of the song.
+func getOutputPath(mp3Path string) string {
+	return filepath.Join(filepath.Dir(mp3Path), automaticName(mp3Path, 0))
+}
 
 func writeFileMode(t *testing.T, path, content string, mode os.FileMode) {
 	t.Helper()
@@ -169,26 +175,97 @@ func TestWriteOutput_Directory(t *testing.T) {
 	checkDir(t, dir, "out.mp3")
 }
 
-func TestProcessFiles_OutputIsSymlink(t *testing.T) {
-	mp3Path, lrcPath := writeTestInput(t, testAudio)
-	dir := filepath.Dir(mp3Path)
-	target := filepath.Join(dir, "target")
-	writeFileMode(t, target, "keep", 0644)
-	outputPath := getOutputPath(mp3Path)
-	if err := os.Symlink("target", outputPath); err != nil {
-		t.Skipf("symlinks are not available: %v", err)
+func TestAutomaticName(t *testing.T) {
+	for name, want := range map[string][2]string{
+		"song.mp3":       {"song - sylt.mp3", "song - sylt-12.mp3"},
+		"a.b.MP3":        {"a.b - sylt.MP3", "a.b - sylt-12.MP3"},
+		"song":           {"song - sylt", "song - sylt-12"},
+		"dir/a song.mp3": {"a song - sylt.mp3", "a song - sylt-12.mp3"},
+	} {
+		if got := [2]string{automaticName(name, 0), automaticName(name, 12)}; got != want {
+			t.Errorf("automaticName(%q) = %q, want %q", name, got, want)
+		}
+		if !hasAutomaticName(want[0]) || !hasAutomaticName(want[1]) || hasAutomaticName(name) {
+			t.Errorf("hasAutomaticName is wrong for %q or one of %q", name, want)
+		}
 	}
+	for _, name := range []string{"song-sylt.mp3", "song - sylt-.mp3", "song - sylt-x.mp3", "song - sylt 1.mp3", " - sylting.mp3"} {
+		if hasAutomaticName(name) {
+			t.Errorf("hasAutomaticName(%q) = true", name)
+		}
+	}
+}
 
-	if err := processFiles(mp3Path, lrcPath, options{lang: "eng"}); err != nil {
+// Each path that an automatic name must not touch is a different kind of file.
+func TestWriteSong_AutomaticNames(t *testing.T) {
+	mp3Path, lrcPath := writeTestInput(t, testAudio)
+	want := outputPathResult(t, mp3Path, lrcPath)
+	folder := t.TempDir()
+	writeTestFile(t, filepath.Join(folder, "song - sylt.mp3"), "keep")
+	if err := os.Mkdir(filepath.Join(folder, "song - sylt-1.mp3"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	info, err := os.Lstat(outputPath)
-	if err != nil {
-		t.Fatal(err)
+	outputPathLink(t, os.Symlink, "missing", filepath.Join(folder, "song - sylt-2.mp3"))
+	for _, name := range []string{"song - sylt-3.mp3", "song - sylt-4.mp3"} {
+		stdout, stderr, code := runCLI(t, "--logging", "warning", "--lang", "eng", "-o", folder, mp3Path, lrcPath)
+		if stdout != filepath.Join(folder, name)+"\n" || stderr != "" || code != 0 {
+			t.Errorf("stdout = %q, stderr = %q, exit code = %d, want %s", stdout, stderr, code, name)
+		}
+		checkContent(t, filepath.Join(folder, name), want)
 	}
-	if !info.Mode().IsRegular() {
-		t.Errorf("output mode = %v, want a regular file", info.Mode())
+	checkContent(t, filepath.Join(folder, "song - sylt.mp3"), "keep")
+	checkDir(t, folder, "song - sylt-1.mp3", "song - sylt-2.mp3", "song - sylt-3.mp3", "song - sylt-4.mp3", "song - sylt.mp3")
+	checkDir(t, filepath.Dir(mp3Path), "song.lrc", "song.mp3")
+
+	// Runs at the same time must not share a name.
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := processFiles(mp3Path, lrcPath, options{lang: "eng"}); err != nil {
+				t.Error(err)
+			}
+		}()
 	}
-	checkContent(t, target, "keep")
-	checkDir(t, dir, "song - sylt.mp3", "song.lrc", "song.mp3", "target")
+	wg.Wait()
+	entries, err := os.ReadDir(filepath.Dir(mp3Path))
+	if err != nil || len(entries) != 10 {
+		t.Errorf("%d files (error: %v), want the two input files and 8 copies", len(entries), err)
+	}
+}
+
+func TestWriteSong_FailureLeavesNoFile(t *testing.T) {
+	mp3Path, lrcPath := writeTestInput(t, "RIFF....WAVE")
+	folder := t.TempDir()
+	for _, output := range []string{"", folder, filepath.Join(folder, "new.mp3")} {
+		if err := processFiles(mp3Path, lrcPath, options{lang: "eng", output: output}); err == nil {
+			t.Errorf("-o %q: no error for a WAV file", output)
+		}
+	}
+	checkDir(t, folder)
+	checkDir(t, filepath.Dir(mp3Path), "song.lrc", "song.mp3")
+}
+
+func TestWriteSong_ExistingFile(t *testing.T) {
+	mp3Path, lrcPath := writeTestInput(t, testAudio)
+	want := outputPathResult(t, mp3Path, lrcPath)
+	folder := t.TempDir()
+	target := filepath.Join(folder, "target")
+	link := filepath.Join(folder, "link")
+	writeTestFile(t, target, testAudio)
+	outputPathLink(t, os.Symlink, "target", link)
+	for _, output := range []string{link, target} {
+		writeTestFile(t, target, "ID3 old")
+		stdout, stderr, code := runCLI(t, "--logging", "warning", "--lang", "eng", "-o", output, mp3Path, lrcPath)
+		if stdout != output+"\n" || stderr != "" || code != 0 {
+			t.Errorf("stdout = %q, stderr = %q, exit code = %d, want only %s", stdout, stderr, code, output)
+		}
+		checkContent(t, target, want)
+	}
+	if got, err := os.Readlink(link); err != nil || got != "target" {
+		t.Errorf("the link points to %q (error: %v), want it unchanged", got, err)
+	}
+	checkDir(t, folder, "link", "target")
+	checkContent(t, mp3Path, testAudio)
 }

@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"errors"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"testing"
@@ -766,26 +765,6 @@ func TestBuildSYLT(t *testing.T) {
 	}
 	if payload[6] != 0x00 {
 		t.Errorf("Expected descriptor terminator 0x00, got 0x%02x", payload[6])
-	}
-}
-
-func TestGetOutputPath(t *testing.T) {
-	tests := []struct {
-		input string
-		want  string
-	}{
-		{"/path/to/song.mp3", "/path/to/song - sylt.mp3"},
-		{"song.mp3", "song - sylt.mp3"},
-		{"/path/to/my song.mp3", "/path/to/my song - sylt.mp3"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.input, func(t *testing.T) {
-			got := getOutputPath(tt.input)
-			if got != filepath.FromSlash(tt.want) {
-				t.Errorf("getOutputPath(%q) = %q, want %q", tt.input, got, tt.want)
-			}
-		})
 	}
 }
 
