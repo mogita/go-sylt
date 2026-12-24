@@ -81,7 +81,8 @@ go-sylt --lang eng song.mp3 song.lrc
 # Add the lyrics to the song itself
 go-sylt -o song.mp3 --lang eng song.mp3 song.lrc
 
-# Add lyrics to a copy of each song that has a lyrics file with the same name
+# Add lyrics to a copy of each song that has a lyrics file with the same name.
+# It asks before it writes. Add -r to include subfolders.
 go-sylt --lang eng Album
 ```
 

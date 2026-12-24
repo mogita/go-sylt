@@ -5,6 +5,7 @@ import (
 	"os"
 	"runtime"
 	"runtime/debug"
+	"strconv"
 	"strings"
 )
 
@@ -29,6 +30,11 @@ Options:
                      An existing MP3 file is overwritten.
   --with-plain-text  Also store the lyrics without times (USLT), for players
                      that ignore synced lyrics
+  -r, --recursive    Folder: include subfolders
+  --max-depth <n>    Folder: levels of subfolders for -r (default: 10)
+  --parallel <n>     Folder: songs to process at the same time, up to 64
+                     (default: 4, or fewer on a small CPU)
+  -y, --yes          Folder: write without asking
   --logging <level>  What to report on stderr: none, error, warning or info
                      (default: info)
   --version          Show the version
@@ -120,7 +126,14 @@ func run(args []string) int {
 		opts.lang = c.lang.value
 	}
 	if c.folder() {
-		return msg.exitCode(processFolder(c.paths[0], opts))
+		folderOpts := folderOptions{recursive: c.recursive.on(), parallel: min(defaultParallel, runtime.NumCPU()), yes: c.yes.on()}
+		if c.maxDepth.set {
+			folderOpts.maxDepth, _ = strconv.Atoi(c.maxDepth.value) // the option has checked both numbers
+		}
+		if c.parallel.set {
+			folderOpts.parallel, _ = strconv.Atoi(c.parallel.value)
+		}
+		return msg.exitCode(processFolder(c.paths[0], folderOpts, opts))
 	}
 	return msg.exitCode(processFiles(c.paths[0], c.paths[1], opts))
 }

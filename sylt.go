@@ -290,7 +290,7 @@ func processFiles(mp3File, lyricsFile string, opts options) error {
 	if err != nil {
 		return err
 	}
-	opts.msg.info("added %d lines in language %s", len(entries), opts.lang)
+	opts.msg.info("added %s in language %s", plural(len(entries), "line"), opts.lang)
 	if path == stdio {
 		return nil
 	}
