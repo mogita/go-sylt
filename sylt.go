@@ -652,7 +652,7 @@ func readSYLT(mp3File string, msg *messages) error {
 	return msg.result(strings.Join(shown, "\n\n"))
 }
 
-// skipFrame reports a SYLT frame that cannot be read. It returns true if the frame has lyrics that the user asked for, so that the result is incomplete.
+// skipFrame reports a SYLT frame that cannot be read, and returns true if the result misses its lyrics.
 func (m *messages) skipFrame(number int, err error, wanted bool) bool {
 	const format = "skipped SYLT frame %d: %v"
 	var other contentTypeError
@@ -672,7 +672,7 @@ func noFrameError(mp3File string, unreadable bool) error {
 	return fmt.Errorf("%w in %s", errNoLyrics, mp3File)
 }
 
-// readSYLTFrames returns all SYLT frames in the MP3 file and the version of the tag. It reads a damaged tag as far as possible.
+// readSYLTFrames returns all SYLT frames in the MP3 file and the version of the tag, as far as it can read a damaged tag.
 func readSYLTFrames(mp3File string, msg *messages) (sylt [][]byte, version byte, err error) {
 	if err := checkMP3Input(mp3File); err != nil {
 		return nil, 0, err

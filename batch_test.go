@@ -24,7 +24,7 @@ func batchFolder(t *testing.T, names ...string) string {
 	return dir
 }
 
-// checkBatch runs the command on dir. The songs in written are the ones that must get a new file.
+// checkBatch runs the command on dir and expects new files for the songs in written.
 func checkBatch(t *testing.T, dir, wantStderr string, wantCode int, written ...string) {
 	t.Helper()
 	stdout, stderr, code := runCLI(t, "--lang", "ENG", "--batch", dir)

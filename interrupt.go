@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// unfinished holds the files that must not stay behind if a signal ends the program. A step that must not be cut short holds the lock.
+// unfinished holds the files that a signal removes, and its lock protects the steps that a signal must not cut short.
 var unfinished = struct {
 	sync.Mutex
 	files map[*os.File]bool
@@ -17,7 +17,7 @@ var unfinished = struct {
 
 var interrupted atomic.Bool
 
-// handleSignals makes Ctrl-C and termination signals remove the unfinished files. The signal then ends the program, because a shell loop around it does not stop for an exit code.
+// handleSignals removes the unfinished files after Ctrl-C or a termination signal, then lets the signal end the program, because an exit code would not stop a shell loop.
 func handleSignals() {
 	signals := make(chan os.Signal, 1)
 	for _, s := range []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP} {
@@ -34,10 +34,11 @@ func handleSignals() {
 			_ = os.Remove(f.Name())
 		}
 		signal.Reset(s)
-		if p, err := os.FindProcess(os.Getpid()); err == nil && p.Signal(s) == nil {
+		// Linux ignores the signal for process 1, as in a container, and Windows cannot send it.
+		if p, err := os.FindProcess(os.Getpid()); err == nil && p.Pid != 1 && p.Signal(s) == nil {
 			time.Sleep(time.Second)
 		}
-		os.Exit(130) // Windows cannot send the signal
+		os.Exit(128 + int(s.(syscall.Signal)))
 	}()
 }
 
@@ -56,7 +57,7 @@ func uninterrupted(step func() error) error {
 	return step()
 }
 
-// createUnfinished creates a new file that a signal removes. Call discard, or remove it from unfinished.files, when it is done.
+// createUnfinished creates a new file that a signal removes until it is discarded or taken out of unfinished.files.
 func createUnfinished(path string, flag int, mode os.FileMode) (f *os.File, err error) {
 	err = uninterrupted(func() error {
 		if f, err = os.OpenFile(path, flag|os.O_CREATE|os.O_EXCL, mode); err == nil {

@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// logLevels are the values of --logging. The index is the level.
+// logLevels are the values of --logging, in the order of the levels.
 var logLevels = []string{"none", "error", "warning", "info"}
 
 const (
@@ -35,7 +35,7 @@ const (
 // errNoLyrics is wrapped by errors that say where no lyrics were found.
 var errNoLyrics = errors.New("no lyrics found")
 
-// messages writes results to stdout and everything else to stderr, as far as --logging allows it. A nil *messages writes nothing.
+// messages writes results to stdout and the rest to stderr as far as --logging allows it, and nothing at all if it is nil.
 type messages struct {
 	stdout, stderr io.Writer
 	level          int
@@ -81,7 +81,7 @@ func (m *messages) exitCode(err error) int {
 		m.fail(err)
 	}
 	switch {
-	case errors.Is(err, errNoLyrics):
+	case errors.Is(err, errNoLyrics) && !m.incomplete: // the missing part can have lyrics
 		return exitNoLyrics
 	case err != nil:
 		return exitError

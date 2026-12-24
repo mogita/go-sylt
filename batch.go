@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-// processFolder adds lyrics to every song directly in the folder. If only some songs fail, the result is incomplete.
+// processFolder adds lyrics to every song directly in the folder.
 func processFolder(folder string, opts options) error {
 	msg := opts.msg
 	info, err := os.Stat(folder)

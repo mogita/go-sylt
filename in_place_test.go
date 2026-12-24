@@ -294,7 +294,7 @@ func TestInPlace_Unfinished(t *testing.T) {
 	for content, want := range map[string]string{
 		"":                     "song.mp3 is unchanged: delete the .tmp file",
 		"\x00\x00\x00\x04\x00": "song.mp3 is unchanged: delete the .tmp file",
-		"ID3\x04\x00":          "song.mp3 can be damaged: replace it with the .tmp file",
+		"ID3\x04\x00":          "song.mp3 can be damaged: copy the .tmp file",
 	} {
 		mp3Path, lrcPath := writeTestInput(t, testAudio)
 		dir, tmpPath := filepath.Dir(mp3Path), mp3Path+".go-sylt.tmp"

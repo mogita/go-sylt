@@ -104,7 +104,7 @@ func replaceContent(path string, entries []LyricEntry, opts options) error {
 		}
 		if damaged, err = overwrite(song, newFile, before.Size()); damaged {
 			delete(unfinished.files, newFile) // a signal must not remove the only complete version
-			return fmt.Errorf("failed to update %s, which can be damaged now. Replace it with %s, which is the complete new version: %v", path, newPath, err)
+			return fmt.Errorf("failed to update %s, which can be damaged now. %s is the complete new version, copy it over the song: %v", path, newPath, err)
 		} else if err != nil {
 			return fmt.Errorf("failed to update MP3 file: %v", err)
 		}
@@ -137,7 +137,7 @@ func unfinishedError(path, newPath string) error {
 	}
 	advice := fmt.Sprintf("%s is unchanged: delete the .tmp file and try again", path)
 	if complete {
-		advice = fmt.Sprintf("%s can be damaged: replace it with the .tmp file, which is the complete new version", path)
+		advice = fmt.Sprintf("%s can be damaged: copy the .tmp file, which is the complete new version, over it, then delete the .tmp file", path)
 	}
 	return fmt.Errorf("%s exists, so another run is active or was interrupted. If none is active, %s", newPath, advice)
 }

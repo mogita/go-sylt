@@ -47,7 +47,8 @@ func TestMessages_ExitCode(t *testing.T) {
 		{nil, false, 0},
 		{nil, true, exitIncomplete},
 		{errors.New("failed"), true, exitError},
-		{fmt.Errorf("%w in song.mp3", errNoLyrics), true, exitNoLyrics},
+		{fmt.Errorf("%w in song.mp3", errNoLyrics), false, exitNoLyrics},
+		{fmt.Errorf("%w in song.mp3", errNoLyrics), true, exitError},
 	} {
 		if got := (&messages{incomplete: tt.incomplete}).exitCode(tt.err); got != tt.want {
 			t.Errorf("exitCode(%v) with incomplete = %v is %d, want %d", tt.err, tt.incomplete, got, tt.want)

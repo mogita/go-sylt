@@ -205,7 +205,7 @@ The question before a folder run always appears on stderr, whatever the level.
 | --- | --- |
 | 0 | Success. The result is complete |
 | 1 | Error or wrong usage. There is no usable result. This includes answering the question with no |
-| 3 | No lyrics found: none in the song, in the lyrics file or in the language from `--lang`, or no song in the folder has a lyrics file |
+| 3 | No lyrics found: none in the song, in the lyrics file or in the language from `--lang`, or no song in the folder has a lyrics file. If something cannot be read, the code is 1 instead, because the lyrics can be there |
 | 4 | Incomplete. There is a result, but something is missing: lyrics that cannot be read, songs in a folder that failed, or subfolders below the default depth |
 | 130, 143 | Stopped by Ctrl-C or a termination signal. No half-written song stays behind, and a shell loop around `go-sylt` stops too |
 
