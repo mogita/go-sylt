@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -455,17 +454,11 @@ func TestProcessFiles_RejectsBadTag(t *testing.T) {
 }
 
 func TestProcessFiles_NamedPipe(t *testing.T) {
-	mkfifo, err := exec.LookPath("mkfifo")
-	if err != nil {
-		t.Skip("mkfifo is not available")
-	}
 	mp3Path, lrcPath := writeTestInput(t, "")
 	if err := os.Remove(mp3Path); err != nil {
 		t.Fatal(err)
 	}
-	if err := exec.Command(mkfifo, mp3Path).Run(); err != nil {
-		t.Skipf("mkfifo: %v", err)
-	}
+	makePipe(t, mp3Path)
 	frame := "TIT2\x00\x00\x00\x06\x00\x00\x03Title"
 	audio := strings.Repeat(testAudio, 20000)
 	written := make(chan error, 1)

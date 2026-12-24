@@ -106,9 +106,7 @@ func TestCheckMP3Input_Accepts(t *testing.T) {
 
 func TestCheckMP3Input_LeavesPipeUnread(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "song.mp3")
-	if err := exec.Command("mkfifo", path).Run(); err != nil {
-		t.Skipf("mkfifo is not available: %v", err)
-	}
+	makePipe(t, path)
 	// Read-write mode opens the pipe without waiting for a second process.
 	pipe, err := os.OpenFile(path, os.O_RDWR, 0)
 	if err != nil {
