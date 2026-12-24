@@ -49,6 +49,10 @@ func TestProcessFiles_PreservesTag(t *testing.T) {
 	const (
 		title  = "TIT2\x00\x00\x00\x06\x00\x00\x03Title"
 		artist = "TPE1\x00\x00\x00\x07\x00\x00\x03Artist"
+
+		bigEndian        = "TIT2\x00\x00\x00\x07\x00\x00\x01\xfe\xff\x00H\x00i"
+		bigEndianComment = "COMM\x00\x00\x00\x0c\x00\x00\x01eng\xfe\xff\x00\x00\xfe\xff\x4f\x60"
+		bigEndianCover   = "APIC\x00\x00\x00\x18\x00\x00\x01image/png\x00\x03\xfe\xff\x00H\x00i\x00\x00\x89PNG"
 	)
 	cover := "\x03image/png\x00\x03\x00" + strings.Repeat("\x89PNG\xff\x00", 125) + "\x01\x02\x03" // 766 bytes
 	text200 := "\x03" + strings.Repeat("a", 199)
@@ -91,6 +95,20 @@ func TestProcessFiles_PreservesTag(t *testing.T) {
 			"PRIV\x00\x00\x00\x06\x00\x00o\x00\xff\xe0\xff\x00" + "PRIV\x00\x00\x00\x04\x00\x00o\x00\xff\x00"},
 		{"unsynchronisation flag on data that is not encoded", makeTag(4, 0x80, "PRIV\x00\x00\x00\x06\x00\x02o\x00\xff\xfb\xff\x00"+artist), 4, 0,
 			"PRIV\x00\x00\x00\x06\x00\x00o\x00\xff\xfb\xff\x00" + artist},
+		{"v2.3 wrong unsynchronisation flag", makeTag(3, 0x80, artist+bigEndian+pad), 3, 0, artist + bigEndian},
+		{"v2.4 wrong unsynchronisation flag", makeTag(4, 0x80, bigEndian+artist+pad), 4, 0, bigEndian + artist},
+		{"v2.4 wrong unsynchronisation flag of the frame", makeTag(4, 0, strings.Replace(bigEndian, "\x07\x00\x00", "\x07\x00\x02", 1)+artist), 4, 0, bigEndian + artist},
+		{"wrong unsynchronisation flag, comment without descriptor", makeTag(4, 0x80, bigEndianComment+artist), 4, 0, bigEndianComment + artist},
+		{"wrong unsynchronisation flag, cover with descriptor", makeTag(4, 0x80, bigEndianCover+artist), 4, 0, bigEndianCover + artist},
+		{"wrong unsynchronisation flag, JPEG", makeTag(4, 0x80, "APIC\x00\x00\x00\x17\x00\x00\x03image/jpeg\x00\x03\x00\xff\xd8\xff\xdb\xff\x00\x34\xff\xd9"+artist), 4, 0,
+			"APIC\x00\x00\x00\x17\x00\x00\x03image/jpeg\x00\x03\x00\xff\xd8\xff\xdb\xff\x00\x34\xff\xd9" + artist},
+		{"unsynchronised big-endian title", makeTag(4, 0x80, "TIT2\x00\x00\x00\x08\x00\x00\x01\xfe\xff\x00\x00H\x00i"+artist), 4, 0, bigEndian + artist},
+		{"unsynchronised big-endian title with more than one 0xFF", makeTag(4, 0x80, "TIT2\x00\x00\x00\x0b\x00\x00\x01\xfe\xff\x00\x00\xfcN\xff\x00\x00A"+"TIT3\x00\x00\x00\x09\x00\x00\x01\xfe\xff\x00\xf8\xff\x00\x00H"), 4, 0,
+			"TIT2\x00\x00\x00\x09\x00\x00\x01\xfe\xff\x00\xfcN\xff\x00A" + "TIT3\x00\x00\x00\x07\x00\x00\x01\xfe\xff\xf8\xff\x00H"},
+		{"unsynchronised by TagLib#", makeTag(4, 0x80, "TIT2\x00\x00\x00\x08\x00\x02\x01\xfe\xff\x00N\x00N\xba"+"PRIV\x00\x00\x00\x0a\x00\x02o\x00\xfe\xff\x00D\x00\xff\x00\xdb"), 4, 0,
+			"TIT2\x00\x00\x00\x07\x00\x00\x01\xfe\xffN\x00N\xba" + "PRIV\x00\x00\x00\x08\x00\x00o\x00\xfe\xffD\x00\xff\xdb"},
+		{"comment unsynchronised by TagLib#", makeTag(4, 0x80, "COMM\x00\x00\x00\x12\x00\x02\x01eng\xfe\xff\x00\x4f\x60\x00\x00\xfe\xff\x00\x4f\x60\x59\x7d"), 4, 0,
+			"COMM\x00\x00\x00\x10\x00\x00\x01eng\xfe\xff\x4f\x60\x00\x00\xfe\xff\x4f\x60\x59\x7d"},
 		{"v2.4 footer", makeTag(4, 0x10, title+artist) + "3DI\x04\x00\x10\x00\x00\x00\x21", 4, 0, title + artist},
 		{"v2.4 footer flag without footer", makeTag(4, 0x10, title+artist), 4, 0, title + artist},
 		{"duplicate comments", makeTag(4, 0, "COMM\x00\x00\x00\x08\x00\x00\x03eng\x00one"+"COMM\x00\x00\x00\x08\x00\x00\x03eng\x00two"), 4, 0,

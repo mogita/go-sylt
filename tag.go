@@ -106,7 +106,7 @@ func parseTag(r io.Reader) (tag id3Tag, audio io.Reader, err error) {
 	if version == 3 && flags&tagFlagUnsync != 0 {
 		frames, err = normalize(removeUnsync(body))
 		// Some writers set the flag without encoding the data. Then only the unchanged data fits together.
-		if raw, rawErr := normalize(body); rawErr == nil && (err != nil || countGoodLyrics(raw, version) > countGoodLyrics(frames, version)) {
+		if raw, rawErr := normalize(body); rawErr == nil && (err != nil || countGoodText(raw, version) > countGoodText(frames, version)) {
 			frames, err = raw, nil
 		}
 	} else {
@@ -239,8 +239,8 @@ func normalizeFrames(body []byte, version byte, unsync, truncated bool) (frames 
 			format &^= frameFlagUnsync
 			decoded := removeUnsync(data)
 			frame := func(data []byte) []byte { return appendFrame(nil, version, header[:4], status, format, data) }
-			// Some writers set the flag without encoding the data. Lyrics show whether that is the case.
-			if string(header[:4]) != "SYLT" || countGoodLyrics(frame(data), version) <= countGoodLyrics(frame(decoded), version) {
+			// Some writers set the flag without encoding the data. The text shows whether that is the case.
+			if len(decoded) == len(data) || countGoodText(frame(data), version) <= countGoodText(frame(decoded), version) {
 				data = decoded
 			}
 		}
@@ -249,11 +249,14 @@ func normalizeFrames(body []byte, version byte, unsync, truncated bool) (frames 
 	return frames, err
 }
 
-// countGoodLyrics returns the number of SYLT entries that are in the order of time, in all frames whose entries end exactly at the end of the frame. Wrongly decoded lyrics have fewer of them.
-func countGoodLyrics(frames []byte, version byte) int {
+// countGoodText returns the number of SYLT entries that are in the order of time, in all frames whose entries end exactly at the end of the frame, plus the number of other frames that isPlainBigEndian accepts. Wrongly decoded frames have fewer of them.
+func countGoodText(frames []byte, version byte) int {
 	count := 0
 	for frame, rest := nextFrame(frames, version); frame != nil; frame, rest = nextFrame(rest, version) {
 		if string(frame[:4]) != "SYLT" {
+			if isPlainBigEndian(frame, version) {
+				count++
+			}
 			continue
 		}
 		entries, _, complete, err := readSYLTFrame(frame, version)
@@ -267,6 +270,29 @@ func countGoodLyrics(frames []byte, version byte) int {
 		}
 	}
 	return count
+}
+
+// isPlainBigEndian reports whether the texts in a frame are UTF-16 with a big-endian BOM and cannot be unsynchronised.
+func isPlainBigEndian(frame []byte, version byte) bool {
+	data, err := frameData(frame, version)
+	// Only ASCII comes before the first BOM, so that BOM has the first 0xFF.
+	bom := bytes.IndexByte(data, 0xFF) - 1
+	if err != nil || bom < 1 || data[0] != encodingUTF16BOM {
+		return false
+	}
+	text := data[bom:]
+	if bytes.HasPrefix(text, []byte("\xfe\xff\x00\x00\xfe\xff")) {
+		return true // an empty text and the next BOM
+	}
+	// A Latin letter follows. In unsynchronised text, this would be a private use character.
+	if len(text) < 4 || !bytes.HasPrefix(text, []byte("\xfe\xff\x00")) || text[3] == 0 || text[3] >= 0xF8 {
+		return false
+	}
+	// TagLib# also adds 0x00 before other characters. That makes the length of a single text odd. In other frames, a second Latin letter must follow.
+	if frame[0] == 'T' && !bytes.HasPrefix(frame, []byte("TXXX")) {
+		return len(text)%2 == 0
+	}
+	return len(text) > 4 && text[4] == 0
 }
 
 // nextFrame returns the first frame of frames, or nil if there is none, and the frames after it. The frames must come from normalizeFrames.
@@ -374,13 +400,23 @@ func appendFrame(dst []byte, version byte, id []byte, status, format byte, data 
 	return append(dst, data...)
 }
 
-// removeUnsync reverses the unsynchronisation scheme.
+// removeUnsync reverses the unsynchronisation scheme. Some writers set the flag without encoding the data. If that is certain, it returns b unchanged.
 func removeUnsync(b []byte) []byte {
-	// Some writers set the flag without encoding the data. Encoded data never has 0xFF before a byte of 0xE0 or more.
+	var added, missing bool
 	for i := 1; i < len(b); i++ {
-		if b[i-1] == 0xFF && b[i] >= 0xE0 {
+		if b[i-1] != 0xFF {
+			continue
+		}
+		// Every writer adds 0x00 between 0xFF and a byte of 0xE0 or more.
+		if b[i] >= 0xE0 {
 			return b
 		}
+		// TagLib# also adds it before 0x20 to 0xDF, but then before all of them.
+		missing = missing || b[i] >= 0x20
+		added = added || b[i] == 0 && i+1 < len(b) && b[i+1] >= 0x20 && b[i+1] < 0xE0
+	}
+	if added && missing {
+		return b
 	}
 	return bytes.ReplaceAll(b, []byte{0xFF, 0x00}, []byte{0xFF})
 }
