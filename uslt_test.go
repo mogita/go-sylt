@@ -162,8 +162,8 @@ func TestUSLT_CommandLine(t *testing.T) {
 		wantStderr string
 		wantCode   int
 	}{
-		{[]string{mp3Path, lrcPath}, "Successfully added SYLT lyrics to MP3 file\n", "", 0},
-		{[]string{"--lang", "eng", "--uslt", mp3Path, lrcPath}, "Successfully added SYLT and plain lyrics (USLT) to MP3 file\n", "", 0},
+		{[]string{mp3Path, lrcPath}, getOutputPath(mp3Path) + "\n", "added 1 lines in language und\n", 0},
+		{[]string{"--lang", "eng", "--uslt", mp3Path, lrcPath}, getOutputPath(mp3Path) + "\n", "added 1 lines in language eng\n", 0},
 		{[]string{"--uslt", mp3Path}, "", "Error: --uslt cannot be used when showing lyrics\n" + helpHint, 1},
 	} {
 		stdout, stderr, code := runCLI(t, tt.args...)

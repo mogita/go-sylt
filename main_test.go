@@ -22,6 +22,13 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+// cliCommand returns the real command.
+func cliCommand(args ...string) *exec.Cmd {
+	cmd := exec.Command(os.Args[0], args...)
+	cmd.Env = append(os.Environ(), "GO_SYLT_TEST_MAIN=1")
+	return cmd
+}
+
 // cliLock keeps two commands from writing the same coverage file at the same time, which can fail.
 var cliLock sync.Mutex
 
@@ -29,8 +36,7 @@ var cliLock sync.Mutex
 func runCLI(t *testing.T, args ...string) (stdout, stderr string, code int) {
 	t.Helper()
 	var outBuf, errBuf bytes.Buffer
-	cmd := exec.Command(os.Args[0], args...)
-	cmd.Env = append(os.Environ(), "GO_SYLT_TEST_MAIN=1")
+	cmd := cliCommand(args...)
 	cmd.Stdout, cmd.Stderr = &outBuf, &errBuf
 	cliLock.Lock()
 	_ = cmd.Run() // callers check the exit code
@@ -53,7 +59,9 @@ func TestCommandLine(t *testing.T) {
 		{"--version", []string{"--version"}, 0, "go-sylt version ", ""},
 		{"missing MP3 file", []string{"missing.mp3"}, 1, "", "MP3 file not found: missing.mp3"},
 		{"invalid language", []string{"--lang", "english", "a.mp3", "a.lrc"}, 1, "", "exactly 3 characters"},
-		{"unknown option", []string{"--bogus"}, 2, "", helpHint},
+		{"unknown option", []string{"--bogus"}, 1, "", helpHint},
+		{"unknown log level", []string{"--logging", "debug", "missing.mp3"}, 1, "", "must be one of none, error, warning, info"},
+		{"no messages", []string{"--logging", "none", "missing.mp3"}, 1, "", ""},
 		{"options after the files", []string{"a.mp3", "a.lrc", "--lang", "eng"}, 1, "", helpHint},
 	}
 	for _, tt := range tests {

@@ -135,7 +135,7 @@ func TestStandardInput(t *testing.T) {
 	}{
 		{[]string{"/dev/stdin"}, "Language: eng\n[00:01.000] Hello\n"},
 		{[]string{"--export", "/dev/stdin"}, "[00:01.000]Hello\n"},
-		{[]string{"--lang", "eng", "-o", output, "/dev/stdin", lrcPath}, "Successfully added SYLT lyrics to MP3 file\n"},
+		{[]string{"--logging", "error", "--lang", "eng", "-o", output, "/dev/stdin", lrcPath}, output + "\n"},
 	} {
 		stdin, err := os.Open(mp3Path)
 		if err != nil {

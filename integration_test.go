@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -167,7 +168,7 @@ func TestReadSYLT_AfterProcess(t *testing.T) {
 	}
 
 	outputPath := getOutputPath(mp3Path)
-	if err := readSYLT(outputPath); err != nil {
+	if err := readSYLT(outputPath, &messages{stdout: io.Discard}); err != nil {
 		t.Errorf("readSYLT returned error on file produced by processFiles: %v", err)
 	}
 }

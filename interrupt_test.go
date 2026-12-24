@@ -1,0 +1,51 @@
+package main
+
+import (
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// The song comes from a pipe that never ends, so the signal always arrives during the write.
+func TestInterrupt_RemovesUnfinishedFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows cannot send a signal to one process")
+	}
+	for signal, want := range map[os.Signal]string{
+		os.Interrupt:    "signal: interrupt",
+		syscall.SIGTERM: "signal: terminated",
+	} {
+		_, lrcPath := writeTestInput(t, "")
+		dir := t.TempDir()
+		cmd := cliCommand("--lang", "eng", "-o", filepath.Join(dir, "new.mp3"), "/dev/stdin", lrcPath)
+		stdin, err := cmd.StdinPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(stdin, testAudio+strings.Repeat("audio", 100000)); err != nil {
+			t.Fatal(err)
+		}
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+			if entries, _ := os.ReadDir(dir); len(entries) > 0 {
+				break
+			}
+		}
+		if err := cmd.Process.Signal(signal); err != nil {
+			t.Fatal(err)
+		}
+		_ = cmd.Wait() // the state is checked below
+		_ = stdin.Close()
+		if state := cmd.ProcessState.String(); state != want {
+			t.Errorf("the command ended with %q, want %q", state, want)
+		}
+		checkDir(t, dir)
+	}
+}

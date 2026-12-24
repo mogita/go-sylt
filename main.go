@@ -31,6 +31,9 @@ Options (before the file names):
   --export        Print the lyrics as LRC, or save them to a new .lrc file.
                   --lang selects the language if the MP3 has several.
   --batch         Give each MP3 in a folder the lyrics with the same name
+  --logging <level>
+                  How much to report on stderr: none, error, warning or info
+                  (default: info)
   --version       Show the version
   -h, --help      Show this help
 
@@ -40,6 +43,10 @@ Files:
   Output   "song.mp3" becomes "song - sylt.mp3" in the same folder, unless
            -o or --in-place is used. An older output file is replaced.
            Only --in-place changes the original.
+
+Exit codes:
+  0  success      1  error, no result      3  no lyrics found
+  4  incomplete: there is a result, but something is missing
 
 Examples:
   go-sylt --lang eng song.mp3 song.lrc
@@ -72,8 +79,16 @@ func checkFlags(mode string, allowed ...string) error {
 }
 
 func main() {
-	var opts options
+	handleSignals()
+	exit(run())
+}
+
+// run does what the command line asks for and returns the exit code.
+func run() int {
+	msg := &messages{stdout: os.Stdout, stderr: os.Stderr, level: levelInfo}
+	opts := options{msg: msg}
 	var export, showVersion, showHelp bool
+	flag.CommandLine.Init("go-sylt", flag.ContinueOnError)
 	flag.StringVar(&opts.lang, "lang", "und", "3-letter ISO 639-2 language code")
 	flag.BoolVar(&opts.uslt, "uslt", false, "Also add plain lyrics (USLT)")
 	flag.Func("o", "Output path", func(path string) error {
@@ -86,116 +101,84 @@ func main() {
 	flag.BoolVar(&opts.inPlace, "in-place", false, "Update the MP3 itself")
 	flag.BoolVar(&export, "export", false, "Export the lyrics as LRC")
 	batch := flag.Bool("batch", false, "Add lyrics to every MP3 in a folder")
+	flag.Func("logging", "How much to report", func(name string) (err error) {
+		msg.level, err = parseLogLevel(name)
+		return err
+	})
 	flag.BoolVar(&showVersion, "version", false, "Show version information")
 	flag.BoolVar(&showHelp, "help", false, "Show this help")
 	flag.BoolVar(&showHelp, "h", false, "Show this help")
 	flag.Usage = func() { fmt.Fprint(os.Stderr, helpHint) }
-	flag.Parse()
+	if err := flag.CommandLine.Parse(os.Args[1:]); err != nil {
+		return exitError // Parse has already printed it
+	}
 
 	help := fmt.Sprintf(helpText, buildVersion(debug.ReadBuildInfo()))
 	if showHelp {
-		fmt.Print(help)
-		os.Exit(0)
+		return msg.exitCode(msg.result(strings.TrimSuffix(help, "\n")))
 	}
-
 	if showVersion {
-		fmt.Printf("go-sylt version %s %s/%s\n", buildVersion(debug.ReadBuildInfo()), runtime.GOOS, runtime.GOARCH)
-		os.Exit(0)
+		return msg.exitCode(msg.result(fmt.Sprintf("go-sylt version %s %s/%s", buildVersion(debug.ReadBuildInfo()), runtime.GOOS, runtime.GOARCH)))
 	}
 
 	args := flag.Args()
+	usageError := func(err error) int {
+		fmt.Fprintf(os.Stderr, "Error: %v\n%s", err, helpHint)
+		return exitError
+	}
 
 	if export {
-		err := checkFlags("with --export", "export", "lang")
-		if err == nil && len(args) != 1 && len(args) != 2 {
-			err = errors.New("--export needs an MP3 file and at most one LRC file (options go before the file names)")
+		if err := checkFlags("with --export", "export", "lang", "logging"); err != nil {
+			return usageError(err)
 		}
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n%s", err, helpHint)
-			os.Exit(1)
+		if len(args) != 1 && len(args) != 2 {
+			return usageError(errors.New("--export needs an MP3 file and at most one LRC file (options go before the file names)"))
 		}
 
 		langGiven := false
 		flag.Visit(func(f *flag.Flag) { langGiven = langGiven || f.Name == "lang" })
-		lrc, err := exportLRC(args[0], opts.lang, langGiven)
+		lrc, err := exportLRC(args[0], opts.lang, langGiven, msg)
 		if err == nil && len(args) == 2 {
-			err = writeLRC(args[1], lrc)
+			if err = writeLRC(args[1], lrc); err == nil {
+				err = msg.result(args[1])
+			}
 		} else if err == nil {
-			_, err = os.Stdout.WriteString(lrc)
+			err = msg.result(strings.TrimSuffix(lrc, "\n"))
 		}
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			os.Exit(1)
-		}
-		if len(args) == 2 {
-			fmt.Printf("Successfully exported the lyrics to %s\n", args[1])
-		}
-		return
+		return msg.exitCode(err)
 	}
+
+	if len(args) == 0 && !*batch {
+		fmt.Fprint(os.Stderr, help)
+		return exitError
+	}
+	if len(args) == 1 && !*batch {
+		if err := checkFlags("when showing lyrics", "lang", "logging"); err != nil {
+			return usageError(err)
+		}
+		return msg.exitCode(readSYLT(args[0], msg))
+	}
+
+	lang, err := normalizeLanguageCode(opts.lang)
+	if err != nil {
+		return msg.exitCode(err)
+	}
+	opts.lang = lang
 
 	if *batch {
-		err := checkFlags("with --batch", "batch", "lang", "uslt", "in-place")
-		if err == nil && len(args) != 1 {
-			err = errors.New("--batch needs one folder (options go before the folder)")
+		if err := checkFlags("with --batch", "batch", "lang", "uslt", "in-place", "logging"); err != nil {
+			return usageError(err)
 		}
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n%s", err, helpHint)
-			os.Exit(1)
+		if len(args) != 1 {
+			return usageError(errors.New("--batch needs one folder (options go before the folder)"))
 		}
-		failed, err := processFolder(args[0], opts)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		}
-		if err != nil || failed > 0 {
-			os.Exit(1)
-		}
-		return
+		return msg.exitCode(processFolder(args[0], opts))
 	}
-
-	switch len(args) {
-	case 0:
-		fmt.Fprint(os.Stderr, help)
-		os.Exit(1)
-	case 1:
-		// Read and display existing SYLT from MP3 file
-		mp3File := args[0]
-		if err := checkFlags("when showing lyrics", "lang"); err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n%s", err, helpHint)
-			os.Exit(1)
-		}
-		if err := readSYLT(mp3File); err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			os.Exit(1)
-		}
-	case 2:
-		// Add SYLT lyrics to MP3 file
-		mp3File := args[0]
-		lyricsFile := args[1]
-
-		if opts.output != "" && opts.inPlace {
-			fmt.Fprintf(os.Stderr, "Error: -o and --in-place cannot be used together\n%s", helpHint)
-			os.Exit(1)
-		}
-
-		lang, err := normalizeLanguageCode(opts.lang)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			os.Exit(1)
-		}
-
-		opts.lang = lang
-		if err := processFiles(mp3File, lyricsFile, opts); err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			os.Exit(1)
-		}
-
-		if opts.uslt {
-			fmt.Println("Successfully added SYLT and plain lyrics (USLT) to MP3 file")
-		} else {
-			fmt.Println("Successfully added SYLT lyrics to MP3 file")
-		}
-	default:
-		fmt.Fprintf(os.Stderr, "Error: too many arguments (options go before the file names)\n%s", helpHint)
-		os.Exit(1)
+	if len(args) > 2 {
+		return usageError(errors.New("too many arguments (options go before the file names)"))
 	}
+	if opts.output != "" && opts.inPlace {
+		return usageError(errors.New("-o and --in-place cannot be used together"))
+	}
+	return msg.exitCode(processFiles(args[0], args[1], opts))
 }

@@ -29,13 +29,13 @@ func writeOutput(path string, tag []byte, audio io.Reader) (err error) {
 
 	// os.CreateTemp always uses mode 0600, so a new output file would not get the default mode.
 	tmpPath := filepath.Join(filepath.Dir(path), fmt.Sprintf(".go-sylt-%016x.tmp", rand.Uint64()))
-	tmp, err := os.OpenFile(tmpPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	tmp, err := createUnfinished(tmpPath, os.O_WRONLY, mode)
 	if err != nil {
 		return err
 	}
 	defer func() {
 		if err != nil {
-			_ = os.Remove(tmpPath)
+			discard(tmp)
 		}
 	}()
 
@@ -50,5 +50,11 @@ func writeOutput(path string, tag []byte, audio io.Reader) (err error) {
 	if err != nil {
 		return err
 	}
-	return os.Rename(tmpPath, path)
+	return uninterrupted(func() error {
+		if err := os.Rename(tmpPath, path); err != nil {
+			return err
+		}
+		delete(unfinished.files, tmp)
+		return nil
+	})
 }

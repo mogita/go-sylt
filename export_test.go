@@ -81,14 +81,16 @@ func TestExport_SelectsFrame(t *testing.T) {
 		{"only language is not the default", zho, []string{"--lang", "und"}, "", []string{`"und"`, "zho"}},
 		{"several languages", eng + zho, nil, "", []string{"--lang", "eng, zho"}},
 		{"chosen language", eng + zho, []string{"--lang", "ZHO"}, zhoLRC, nil},
-		{"missing language", eng + zho, []string{"--lang", "jpn"}, "", []string{`"jpn"`, "eng, zho"}},
+		{"missing language", eng + zho, []string{"--lang", "jpn"}, "", []string{`no lyrics found in language "jpn"`, "eng, zho"}},
+		{"language that cannot be read", badTime + zho, []string{"--lang", "eng"}, "", []string{"Error: skipped SYLT frame 1", "cannot be read"}},
+		{"another language that cannot be read", badTime + zho, []string{"--lang", "zho"}, zhoLRC, []string{"Warning: skipped SYLT frame 1"}},
 		{"empty language", eng, []string{"--lang", ""}, "", []string{`""`, "eng"}},
 		{"same language twice", eng + engNew, nil, engNewLRC, []string{"Warning", "2 SYLT frames", "eng"}},
 		{"same language twice with another one", eng + zho + engNew, []string{"--lang", "eng"}, engNewLRC, []string{"Warning", "2 SYLT frames"}},
 		{"one frame of another language twice", eng + zho + engNew, []string{"--lang", "zho"}, zhoLRC, nil},
-		{"frames that cannot be read", badTime + zho + empty + blank, nil, zhoLRC, []string{"Warning: skipped SYLT frame 1: unsupported timestamp", "skipped SYLT frame 3", "frame 4: no lyrics"}},
-		{"no frame can be read", badTime, nil, "", []string{"Warning: skipped SYLT frame 1", "Error: no SYLT frame"}},
-		{"no frame", "", nil, "", []string{"no SYLT frames found"}},
+		{"frames that cannot be read", badTime + zho + empty + blank, nil, zhoLRC, []string{"Error: skipped SYLT frame 1: unsupported timestamp", "Warning: skipped SYLT frame 3", "frame 4: it has no text"}},
+		{"no frame can be read", badTime, nil, "", []string{"Error: skipped SYLT frame 1", "cannot be read"}},
+		{"no frame", "", nil, "", []string{"no lyrics found"}},
 	}
 	for _, tt := range tests {
 		tt := tt
@@ -97,8 +99,13 @@ func TestExport_SelectsFrame(t *testing.T) {
 			mp3Path := exportTestMP3(t, makeTag(4, 0, tt.frames)+testAudio)
 			stdout, stderr, code := runCLI(t, append(tt.options, "--export", mp3Path)...)
 			wantCode := 0
-			if tt.wantStdout == "" {
-				wantCode = 1
+			switch {
+			case strings.Contains(stderr, "no lyrics found"):
+				wantCode = exitNoLyrics
+			case tt.wantStdout == "":
+				wantCode = exitError
+			case strings.Contains(stderr, "Error: "):
+				wantCode = exitIncomplete
 			}
 			if code != wantCode {
 				t.Errorf("exit code = %d, want %d", code, wantCode)

@@ -6,7 +6,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -19,25 +18,7 @@ func updateInPlace(path string, entries []LyricEntry, opts options) error {
 		return err
 	}
 
-	// Ctrl-C must not leave a half-written MP3 file, so it takes effect after the update.
-	signals := make(chan os.Signal, 1)
-	for _, s := range []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP} {
-		if !signal.Ignored(s) {
-			signal.Notify(signals, s)
-		}
-	}
-	err = replaceContent(path, entries, opts)
-	signal.Stop(signals)
-	select {
-	case <-signals:
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		}
-		fmt.Fprintln(os.Stderr, "Interrupted")
-		os.Exit(130)
-	default:
-	}
-	return err
+	return replaceContent(path, entries, opts)
 }
 
 // inPlaceTarget checks the MP3 file and returns its path. For a symlink that is the file behind it, so that every run on the same file uses the same second file.
@@ -90,7 +71,7 @@ func replaceContent(path string, entries []LyricEntry, opts options) error {
 
 	// The name is fixed, so this file also keeps other runs away from the same MP3 file.
 	newPath := path + ".go-sylt.tmp"
-	newFile, err := os.OpenFile(newPath, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
+	newFile, err := createUnfinished(newPath, os.O_RDWR, 0600)
 	if errors.Is(err, fs.ErrExist) {
 		return unfinishedError(path, newPath)
 	}
@@ -99,9 +80,10 @@ func replaceContent(path string, entries []LyricEntry, opts options) error {
 	}
 	damaged := false
 	defer func() {
-		_ = newFile.Close()
-		if !damaged {
-			_ = os.Remove(newPath)
+		if damaged {
+			_ = newFile.Close()
+		} else {
+			discard(newFile)
 		}
 	}()
 
@@ -116,15 +98,18 @@ func replaceContent(path string, entries []LyricEntry, opts options) error {
 	if err := writeComplete(newFile, newTag, audio); err != nil {
 		return fmt.Errorf("failed to write %s: %v", newPath, err)
 	}
-	if err := checkUnchanged(path, before); err != nil {
-		return err
-	}
-	if damaged, err = overwrite(song, newFile, before.Size()); damaged {
-		return fmt.Errorf("failed to update %s, which can be damaged now. Replace it with %s, which is the complete new version: %v", path, newPath, err)
-	} else if err != nil {
-		return fmt.Errorf("failed to update MP3 file: %v", err)
-	}
-	return nil
+	return uninterrupted(func() error {
+		if err := checkUnchanged(path, before); err != nil {
+			return err
+		}
+		if damaged, err = overwrite(song, newFile, before.Size()); damaged {
+			delete(unfinished.files, newFile) // a signal must not remove the only complete version
+			return fmt.Errorf("failed to update %s, which can be damaged now. Replace it with %s, which is the complete new version: %v", path, newPath, err)
+		} else if err != nil {
+			return fmt.Errorf("failed to update MP3 file: %v", err)
+		}
+		return nil
+	})
 }
 
 // writeComplete writes the new version and syncs it. The "ID3" at the start comes last, so that a file from an interrupted run shows whether it is complete.
