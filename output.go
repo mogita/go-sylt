@@ -96,11 +96,10 @@ func reserveName(folder, mp3File string) (*os.File, error) {
 	for number := 0; ; number++ {
 		path := filepath.Join(folder, automaticName(mp3File, number))
 		f, err := createUnfinished(path, os.O_WRONLY, 0666)
+		if errors.Is(err, fs.ErrExist) {
+			continue
+		}
 		if err != nil {
-			// Windows has another error than fs.ErrExist if a folder has this name.
-			if _, statErr := os.Lstat(path); statErr == nil || errors.Is(err, fs.ErrExist) {
-				continue
-			}
 			return nil, err
 		}
 		return f, f.Close() // Windows cannot replace an open file

@@ -1,7 +1,9 @@
 package main
 
 import (
+	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -53,4 +55,19 @@ func TestInterrupt_RemovesUnfinishedFile(t *testing.T) {
 		}
 		checkDir(t, dir)
 	}
+}
+
+func TestCreateUnfinished_NameInUse(t *testing.T) {
+	dir := t.TempDir()
+	link, folder := filepath.Join(dir, "link"), filepath.Join(dir, "folder")
+	if err := os.Mkdir(folder, 0755); err != nil {
+		t.Fatal(err)
+	}
+	outputPathLink(t, os.Symlink, "missing", link)
+	for _, path := range []string{link, folder} {
+		if _, err := createUnfinished(path, os.O_WRONLY, 0666); !errors.Is(err, fs.ErrExist) {
+			t.Errorf("createUnfinished(%q) error = %v, want %v", path, err, fs.ErrExist)
+		}
+	}
+	checkDir(t, dir, "folder", "link")
 }
