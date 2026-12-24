@@ -510,3 +510,15 @@ func FuzzParseTag(f *testing.F) {
 		}
 	})
 }
+
+// On 32-bit systems, these sizes do not fit into an int.
+func TestParseTag_HugeFrameSize(t *testing.T) {
+	for _, size := range []string{"\xff\xff\xff\xf6", "\xff\xff\xff\x00", "\x80\x00\x00\x00", "\x7f\xff\xff\xff"} {
+		for _, version := range []byte{3, 4} {
+			body := testSYLTFrame + "tit2" + size + "\x00\x00" + strings.Repeat("a", 30) + testSYLTFrame
+			if tag, _, err := parseTag(strings.NewReader(makeTag(version, 0, body))); err == nil || len(tag.frames) == 0 {
+				t.Errorf("ID3v2.%d, size %q: error = %v, %d bytes of frames, want an error and the readable frames", version, size, err, len(tag.frames))
+			}
+		}
+	}
+}

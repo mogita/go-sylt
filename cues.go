@@ -50,7 +50,7 @@ func cueMilliseconds(line string) (ms uint32, ok bool) {
 	return uint32(total), total <= 1<<32-1
 }
 
-// parseCues parses SRT, or WebVTT if vtt is set. It calls leftOut with the number of each line that starts text without a valid time.
+// parseCues parses SRT, or WebVTT if vtt is set, and calls leftOut with the number of each line that starts text without a valid time.
 func parseCues(lines []string, vtt bool, leftOut func(line int)) []LyricEntry {
 	clean := cleanSRTText
 	if vtt {
@@ -76,7 +76,7 @@ func parseCues(lines []string, vtt bool, leftOut func(line int)) []LyricEntry {
 			before = times[0] - start - 1
 		}
 		section := vtt && vttSectionRegex.MatchString(lines[start])
-		number := before == 1 && cueNumberRegex.MatchString(lines[start])
+		number := before == 1 && len(times) == 0 && cueNumberRegex.MatchString(lines[start]) && timeFollows(lines[end:])
 		if before > 0 && !section && !number {
 			leftOut(start + 1)
 		}
@@ -102,6 +102,16 @@ func parseCues(lines []string, vtt bool, leftOut func(line int)) []LyricEntry {
 		start = end
 	}
 	return entries
+}
+
+// timeFollows reports whether the next text is the time of a cue, or whether there is none.
+func timeFollows(lines []string) bool {
+	for _, line := range lines {
+		if strings.TrimSpace(line) != "" {
+			return cueArrowRegex.MatchString(line)
+		}
+	}
+	return true
 }
 
 func joinLines(lines []string) string {

@@ -59,7 +59,7 @@ func normalizeLanguageCode(lang string) (string, error) {
 
 var lineEndRegexp = regexp.MustCompile(`\r\n?|\n`)
 
-// parseLyrics reads LRC, SRT or WebVTT, whichever the content is. The entries are sorted by timestamp, as the ID3v2 spec asks of SYLT. It calls leftOut with the number of each line that it cannot read.
+// parseLyrics reads LRC, SRT or WebVTT, sorts the entries by time as the ID3v2 spec asks of SYLT, and calls leftOut with the number of each line that it cannot read.
 func parseLyrics(content string, leftOut func(line int)) ([]LyricEntry, error) {
 	lines := lineEndRegexp.Split(strings.TrimPrefix(content, "\ufeff"), -1)
 	unreadable := false
@@ -163,13 +163,16 @@ func parseLRC(lines []string, leftOut func(line int)) []LyricEntry {
 
 // lrcMilliseconds converts the digits of an LRC timestamp to milliseconds.
 // A positive offset makes lyrics appear sooner. The result is clamped at 0;
-// ok is false if it does not fit in a uint32.
+// ok is false if it does not fit in a uint32 or has more than 59 seconds.
 func lrcMilliseconds(minutes, seconds, fraction string, offset int64) (ms uint32, ok bool) {
 	m, err := strconv.ParseInt(minutes, 10, 32)
 	if err != nil {
 		return 0, false
 	}
 	s, _ := strconv.ParseInt(seconds, 10, 64)
+	if s > 59 {
+		return 0, false
+	}
 	f, _ := strconv.ParseInt((fraction + "000")[:3], 10, 64)
 
 	total := max((m*60+s)*1000+f-offset, 0)

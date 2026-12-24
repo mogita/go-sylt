@@ -233,7 +233,7 @@ The question before a folder run always appears on stderr, whatever the level.
 
 `go-sylt` checks the content of a file, not its extension. Names only matter for [matching files in a folder](#folder) and for a [new output file](#output).
 
-**Songs:** MP3 files with an ID3v2.3 tag, an ID3v2.4 tag or no tag. Convert ID3v2.2 tags first, for example with [Kid3](https://kid3.kde.org). If a tag is damaged, reading prints what it can find and ends with exit code 4, and writing is refused.
+**Songs:** MP3 files with an ID3v2.3 tag, an ID3v2.4 tag or no tag. Convert ID3v2.2 tags first, for example with [Kid3](https://kid3.kde.org). Free-format MP3 files are only recognized if they have a tag. If a tag is damaged, reading prints what it can find and ends with exit code 4, and writing is refused.
 
 **Lyrics:** UTF-8, or UTF-16 with a BOM.
 
@@ -243,7 +243,7 @@ The question before a folder run always appears on stderr, whatever the level.
 | SRT | `00:00:12,000 --> 00:00:15,000`, with a comma or a dot |
 | WebVTT | `WEBVTT` in the first line, or times without hours: `00:12.000 --> 00:15.000` |
 
-End times and formatting tags such as `<i>` are left out. The LRC `[offset:]` tag is applied, and its other tags, such as `[ti:]`, are ignored.
+End times and formatting tags such as `<i>` or `{\an8}` are left out. The LRC `[offset:]` tag is applied, and its other tags, such as `[ti:]`, are ignored.
 
 The same rule applies to all three formats: lyrics without a valid time are left out, stderr names their line numbers, and the exit code is 4. This is also the case if `-o` overwrites the song itself. If nothing can be read, `go-sylt` writes nothing and exits with 1. An empty file counts as no lyrics, so the exit code is 3.
 

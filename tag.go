@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"strings"
 )
 
@@ -360,7 +361,7 @@ func looseFrameSize(b []byte, version byte) int {
 	if version == 3 || !ok {
 		size = binary.BigEndian.Uint32(b[4:8])
 	}
-	return int(size)
+	return int(min(size, math.MaxInt32)) // a larger size would be negative on 32-bit systems
 }
 
 // plausibleFrame reports whether b starts with a frame header whose size, in its smallest reading, fits into b.

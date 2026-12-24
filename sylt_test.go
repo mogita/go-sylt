@@ -262,6 +262,7 @@ func TestParseLyrics_LeftOut(t *testing.T) {
 		{"LRC blank and textless lines", "\n[00:01.00]A\n  \n[00:02.00]\n[00:03.00] <00:03.00>\n", []LyricEntry{{"A", 1000}}, nil},
 		{"LRC metadata", "\ufeff[ar:Name]\n[length:03:20]\n[ti:Song [Live]]\n[al:A] [by:B]\n[offset:]\n[offset:+500]\n[#:note]\n[00:01.00]A", []LyricEntry{{"A", 500}}, nil},
 		{"LRC lines that cannot be read", "[00:01.00]A\n\nplain text\n[Chorus]\n[00:xx]B\n[71583:00.00]C\n[00:01.0000]D\n[ar:Name][00:02.00]E [Live]", []LyricEntry{{"A", 1000}}, []int{3, 4, 5, 6, 7, 8}},
+		{"LRC more than 59 seconds", "[00:01.00]A\n[00:75.00]B\n[00:02.00][00:60.00]C", []LyricEntry{{"A", 1000}}, []int{2, 3}},
 		{"LRC invalid offset", "[00:01.00]A\n[offset:soon]", []LyricEntry{{"A", 1000}}, []int{2}},
 		{"LRC offset pushes a line past the limit", "[offset:-1]\n[00:01.00]A\n[71582:47.295]B", []LyricEntry{{"A", 1001}}, []int{3}},
 
@@ -273,6 +274,10 @@ func TestParseLyrics_LeftOut(t *testing.T) {
 		{"SRT text after an empty line", srt + "more text\nand more\n\n2\n00:00:03,000 --> 00:00:04,000\nTwo", []LyricEntry{{"One", 1000}, {"Two", 3000}}, []int{5}},
 		{"SRT text before the number", "text\n1\n00:00:01,000 --> 00:00:02,000\nOne", []LyricEntry{{"One", 1000}}, []int{1}},
 		{"SRT without empty lines", "1\n00:00:01,000 --> 00:00:02,000\nOne\n2\n00:00:03,000 --> 00:00:04,000\nTwo\n00:00:05,000 --> 00:00:06,000\n7", []LyricEntry{{"One", 1000}, {"Two", 3000}, {"7", 5000}}, nil},
+		{"SRT number as text after an empty line", srt + "1999\n\n2\n00:00:03,000 --> 00:00:04,000\nTwo", []LyricEntry{{"One", 1000}, {"Two", 3000}}, []int{5}},
+		{"SRT number as text before the number", srt + "1999\n2\n00:00:03,000 --> 00:00:04,000\nTwo", []LyricEntry{{"One", 1000}, {"Two", 3000}}, []int{5}},
+		{"SRT empty line after the number", srt + "2\n\n00:00:03,000 --> 00:00:04,000\nTwo", []LyricEntry{{"One", 1000}, {"Two", 3000}}, nil},
+		{"SRT position tags", "1\n00:00:01,000 --> 00:00:02,000\n{\\an8}One {\\i1}two{\\i0} {three}", []LyricEntry{{"One two {three}", 1000}}, nil},
 		{"SRT text with an arrow", "1\n00:00:01,000 --> 00:00:02,000\nGo --> there", []LyricEntry{{"Go --> there", 1000}}, nil},
 
 		{"WebVTT sections", "WEBVTT - title\nKind: captions\n\nNOTE\na comment\n\nSTYLE\n::cue { color: red }\n\nREGION\nid:fred\n\nname\n00:01.000 --> 00:02.000 align:start\nOne", []LyricEntry{{"One", 1000}}, nil},

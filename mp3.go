@@ -27,7 +27,7 @@ var otherFormats = []struct {
 	{0, "\xff\xf8", "AAC"},
 }
 
-// checkAudio returns an error if the audio after the tag is not MP3. With a tag, only other known formats are refused, because the audio can start with anything. It does not consume the audio.
+// checkAudio returns an error for other formats than MP3, but accepts unknown audio after a tag, because MP3 data can start with anything.
 func checkAudio(path string, tag id3Tag, audio *bufio.Reader) error {
 	head, err := audio.Peek(audioProbeSize)
 	if err != nil && err != io.EOF {
@@ -51,7 +51,7 @@ func checkAudio(path string, tag id3Tag, audio *bufio.Reader) error {
 	return nil
 }
 
-// hasMP3Frame reports whether data contains an MP3 frame that another frame follows directly. One frame at the start is enough if the data ends before the next one.
+// hasMP3Frame reports whether data contains two MP3 frames in a row, or starts with one frame and ends before the next.
 func hasMP3Frame(data []byte) bool {
 	for i := range data {
 		size := mp3FrameSize(data[i:])
