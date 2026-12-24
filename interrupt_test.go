@@ -30,7 +30,7 @@ func TestInterrupt_RemovesUnfinishedFile(t *testing.T) {
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := io.WriteString(stdin, testAudio+strings.Repeat("audio", 100000)); err != nil {
+		if _, err := io.WriteString(stdin, makeTag(4, 0, "")+strings.Repeat("audio", 100000)); err != nil {
 			t.Fatal(err)
 		}
 		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {

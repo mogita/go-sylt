@@ -38,11 +38,12 @@ Options (before the file names):
   -h, --help      Show this help
 
 Files:
-  Lyrics   .lrc, .srt or .vtt, in UTF-8 or UTF-16 with a BOM
+  Lyrics   LRC, SRT or WebVTT, in UTF-8 or UTF-16 with a BOM
   MP3      ID3v2.3 or ID3v2.4 tag, or no tag
   Output   "song.mp3" becomes "song - sylt.mp3" in the same folder, unless
            -o or --in-place is used. An older output file is replaced.
            Only --in-place changes the original.
+           The content decides what a file is, not its extension.
 
 Exit codes:
   0  success      1  error, no result      3  no lyrics found

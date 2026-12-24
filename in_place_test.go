@@ -141,44 +141,22 @@ func TestOutputPath_PipeInput(t *testing.T) {
 	checkContent(t, filepath.Join(dir, "new.mp3"), want)
 }
 
-func TestInPlace_LooksLikeMP3(t *testing.T) {
-	tests := []struct {
-		name    string
-		file    string
-		content string
-		want    bool
-	}{
-		{"extension", "song.MP3", "\x00\x00\x00", true},
-		{"ID3 tag", "song", makeTag(4, 0, ""), true},
-		{"MPEG 1 frame", "song.bin", "\xff\xfb\x90\x00", true},
-		{"MPEG 2 frame", "song.bin", "\xff\xf3\x90\x00", true},
-		{"MPEG 2.5 frame", "song.bin", "\xff\xe3\x90\x00", true},
-		{"AIFF", "song.aiff", "FORM\x00\x00\x00\x04AIFF", false},
-		{"WMA", "song.wma", "\x30\x26\xb2\x75\x8e\x66", false},
-		{"AAC", "song.aac", "\xff\xf1\x50\x80", false},
-		{"JPEG", "cover.jpg", "\xff\xd8\xff\xe0", false},
-		{"UTF-16 text", "song.txt", "\xff\xfea\x00", false},
-		{"reserved version", "song.bin", "\xff\xeb\x90\x00", false},
-		{"too short", "song.bin", "\xff", false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+func TestInPlace_ChecksContent(t *testing.T) {
+	for content, accepted := range map[string]bool{testAudio: true, makeTag(4, 0, ""): true, "FORM\x00\x00\x00\x04AIFF": false, "\x00\x00\x00\x00": false} {
+		for _, name := range []string{"song.mp3", "song", "song.txt"} {
 			_, lrcPath := writeTestInput(t, testAudio)
-			path := filepath.Join(t.TempDir(), tt.file)
-			writeTestFile(t, path, tt.content)
-
+			dir := t.TempDir()
+			path := filepath.Join(dir, name)
+			writeTestFile(t, path, content)
 			err := processFiles(path, lrcPath, options{lang: "eng", inPlace: true})
-			if tt.want {
-				if err != nil {
-					t.Errorf("error = %v, want none", err)
-				}
-				return
+			if accepted != (err == nil) || err != nil && !strings.Contains(err.Error(), "not an MP3 file") {
+				t.Errorf("%s with %q: error = %v, want accepted: %v", name, content, err, accepted)
 			}
-			if err == nil || !strings.Contains(err.Error(), "does not look like an MP3 file") {
-				t.Errorf("error = %v, want it to contain %q", err, "does not look like an MP3 file")
+			if !accepted {
+				checkContent(t, path, content)
 			}
-			checkContent(t, path, tt.content)
-		})
+			checkDir(t, dir, name)
+		}
 	}
 }
 
@@ -204,16 +182,16 @@ func TestInPlace_Symlink(t *testing.T) {
 }
 
 func TestInPlace_SymlinkTarget(t *testing.T) {
-	const aiff, noFrame = "FORM\x00\x00\x00\x04AIFF", "\x00\x00\x00\x00"
+	const aiff = "FORM\x00\x00\x00\x04AIFF"
 	_, lrcPath := writeTestInput(t, testAudio)
 	dir := t.TempDir()
 	writeTestFile(t, filepath.Join(dir, "sound.aiff"), aiff)
-	writeTestFile(t, filepath.Join(dir, "song.mp3"), noFrame)
+	writeTestFile(t, filepath.Join(dir, "song.mp3"), testAudio)
 	outputPathLink(t, os.Symlink, "sound.aiff", filepath.Join(dir, "link.mp3"))
 	outputPathLink(t, os.Symlink, "song.mp3", filepath.Join(dir, "link"))
 
 	opts := options{lang: "eng", inPlace: true}
-	if err := processFiles(filepath.Join(dir, "link.mp3"), lrcPath, opts); err == nil || !strings.Contains(err.Error(), "does not look like an MP3 file") {
+	if err := processFiles(filepath.Join(dir, "link.mp3"), lrcPath, opts); err == nil || !strings.Contains(err.Error(), "not an MP3 file") {
 		t.Errorf("link to an AIFF file: error = %v", err)
 	}
 	checkContent(t, filepath.Join(dir, "sound.aiff"), aiff)
@@ -322,7 +300,7 @@ func TestInPlace_Interrupt(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows cannot send an interrupt to one process")
 	}
-	old := testAudio + strings.Repeat("audio", 4<<20)
+	old := makeTag(4, 0, "") + strings.Repeat("audio", 4<<20)
 	mp3Path, lrcPath := writeTestInput(t, old)
 	want := outputPathResult(t, mp3Path, lrcPath)
 	cmd := outputPathCommand(mp3Path, lrcPath)
@@ -349,7 +327,8 @@ func TestInPlace_WriteFails(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("needs ulimit")
 	}
-	mp3Path, lrcPath := writeTestInput(t, testAudio+strings.Repeat("a", 5000))
+	old := makeTag(4, 0, "") + strings.Repeat("a", 5000)
+	mp3Path, lrcPath := writeTestInput(t, old)
 	cmd := outputPathCommand(mp3Path, lrcPath)
 	// The limit makes the write stop after the first 512 or 1024 bytes.
 	cmd.Args = append([]string{"sh", "-c", `ulimit -f 1 && exec "$0" "$@"`}, cmd.Args...)
@@ -360,7 +339,7 @@ func TestInPlace_WriteFails(t *testing.T) {
 	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "failed to write "+mp3Path+".go-sylt.tmp") {
 		t.Errorf("error = %v, output = %q", err, out)
 	}
-	checkContent(t, mp3Path, testAudio+strings.Repeat("a", 5000))
+	checkContent(t, mp3Path, old)
 	checkDir(t, filepath.Dir(mp3Path), "song.lrc", "song.mp3")
 }
 

@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 	"syscall"
 )
 
@@ -36,30 +35,7 @@ func inPlaceTarget(path string) (string, error) {
 	if info.Mode()&specialFile != 0 {
 		return "", fmt.Errorf("cannot update %s in place: not a regular file", path)
 	}
-	if !looksLikeMP3(path) {
-		return "", fmt.Errorf("cannot update %s in place: it does not look like an MP3 file", path)
-	}
 	return path, nil
-}
-
-// looksLikeMP3 reports whether the file has the extension .mp3, or starts with an ID3 tag or an MP3 frame. In place, a wrong guess would damage the only copy.
-func looksLikeMP3(path string) bool {
-	if strings.EqualFold(filepath.Ext(path), ".mp3") {
-		return true
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return false
-	}
-	defer func() { _ = f.Close() }()
-
-	head := make([]byte, 3)
-	if _, err := io.ReadFull(f, head); err != nil {
-		return false
-	}
-	// An MP3 frame starts with 11 set bits, 2 version bits (01 is reserved) and the layer bits 01.
-	isFrame := head[0] == 0xFF && head[1]&0xE6 == 0xE2 && head[1]&0x18 != 0x08
-	return isFrame || string(head) == "ID3"
 }
 
 func replaceContent(path string, entries []LyricEntry, opts options) error {
@@ -91,7 +67,7 @@ func replaceContent(path string, entries []LyricEntry, opts options) error {
 	if err != nil {
 		return err
 	}
-	newTag, audio, err := addLyrics(song, entries, opts)
+	newTag, audio, err := addLyrics(path, song, entries, opts)
 	if err != nil {
 		return err
 	}

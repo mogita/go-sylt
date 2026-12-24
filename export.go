@@ -128,7 +128,7 @@ func formatLRC(entries []LyricEntry) (lrc string, changed int) {
 	for _, entry := range entries {
 		line := fmt.Sprintf("[%02d:%02d.%03d]%s\n", entry.Ms/60000, entry.Ms/1000%60, entry.Ms%1000, strings.ToValidUTF8(entry.Text, "\uFFFD"))
 		b.WriteString(line)
-		if parsed, _ := parseLRC(line, func(int) {}); !slices.Equal(parsed, []LyricEntry{entry}) {
+		if parsed := parseLRC([]string{line}, func(int) {}); !slices.Equal(parsed, []LyricEntry{entry}) {
 			changed++
 		}
 	}
