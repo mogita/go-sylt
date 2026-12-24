@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -121,4 +122,35 @@ func TestCheckMP3Input_LeavesPipeUnread(t *testing.T) {
 	if err := checkMP3Input(path); err != nil {
 		t.Errorf("checkMP3Input read from the pipe: %v", err)
 	}
+}
+
+func TestStandardInput(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no /dev/stdin")
+	}
+	const title = "TIT2\x00\x00\x00\x06\x00\x00\x03Title"
+	mp3Path, lrcPath := writeTestInput(t, makeTag(4, 0, title+testSYLTFrame)+testAudio)
+	output := filepath.Join(t.TempDir(), "new.mp3")
+	for _, tt := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"/dev/stdin"}, "Language: eng\n[00:01.000] Hello\n"},
+		{[]string{"--export", "/dev/stdin"}, "[00:01.000]Hello\n"},
+		{[]string{"--lang", "eng", "-o", output, "/dev/stdin", lrcPath}, "Successfully added SYLT lyrics to MP3 file\n"},
+	} {
+		stdin, err := os.Open(mp3Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(os.Args[0], tt.args...)
+		cmd.Env = append(os.Environ(), "GO_SYLT_TEST_MAIN=1")
+		cmd.Stdin = stdin
+		out, err := cmd.CombinedOutput()
+		_ = stdin.Close()
+		if err != nil || string(out) != tt.want {
+			t.Errorf("%q: %q, %v, want %q", tt.args, out, err, tt.want)
+		}
+	}
+	checkContent(t, output, makeTag(4, 0, title+testSYLTFrame+strings.Repeat("\x00", id3PaddingBytes))+testAudio)
 }

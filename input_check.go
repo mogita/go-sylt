@@ -22,7 +22,10 @@ func checkMP3Input(path string) error {
 	defer func() { _ = f.Close() }()
 
 	head := make([]byte, 8)
-	if _, err := io.ReadFull(f, head); err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+	n, err := io.ReadFull(f, head)
+	// On macOS, everyone who opens /dev/stdin shares one position in the file, so the next reader must find it unchanged.
+	_, _ = f.Seek(int64(-n), io.SeekCurrent)
+	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
 		return fmt.Errorf("failed to read MP3 file: %v", err)
 	}
 

@@ -242,6 +242,15 @@ func TestReadSYLT_RareTags(t *testing.T) {
 	plainSize := "SYLT\x00\x00\x00\xc8\x00\x00" + "\x03eng\x02\x01\x00" + strings.Repeat("a", 188) + "\x00\x00\x00\x03\xe8"
 	wrongFlags := strings.Replace(testSYLTFrame, "\x11\x00\x00", "\x11\x00\x40", 1)
 	cut := func(mp3 string, n int) string { return mp3[:len(mp3)-n] }
+	longPad := strings.Repeat("\x00", id3PaddingBytes)
+	longLyrics := "SYLT\x00\x00\x01\x48\x00\x00" + "\x03eng\x02\x01\x00" + strings.Repeat("a", 188) + "\x00\x00\x00\x03\xe8"
+	longWant := "[00:01.000] " + strings.Repeat("a", 188) + "\n"
+	invalidID := "tit2" + title[4:]
+	tooLarge := strings.Replace(testSYLTFrame, "\x11", "\x21", 1) + "TPE1\x00\x00\x00\x0c\x00\x00\x03Some Artist"
+	// The data is not encoded, although the flag says so.
+	bigEndian := "\x01eng\x02\x01\xfe\xff\x00\x00" + "\xfe\xff\x00O\x00n\x00e\x00\x00" + "\x00\x00\x03\xe8" + "\xfe\xff\x00T\x00w\x00o\x00\x00" + "\x00\x00\x07\xd0"
+	bigEndianWant := "[00:01.000] One\n[00:02.000] Two\n"
+	falseFlag := func(format string) string { return "SYLT\x00\x00\x00\x26\x00" + format + bigEndian }
 
 	tests := []struct {
 		name    string
@@ -252,7 +261,11 @@ func TestReadSYLT_RareTags(t *testing.T) {
 		{"v2.3 unsynchronised", makeTag(3, tagFlagUnsync, title+unsyncV23+pad), lyrics, false},
 		{"v2.4 unsynchronised", makeTag(4, tagFlagUnsync, title+unsyncV24+pad), twoLyrics, false},
 		{"v2.4 unsynchronised with data length", makeTag(4, tagFlagUnsync, title+unsyncDLI+pad), twoLyrics, false},
-		{"v2.4 plain sizes", makeTag(4, 0, plainSize+title+pad), "[00:01.000] " + strings.Repeat("a", 188) + "\n", false},
+		{"v2.4 plain sizes", makeTag(4, 0, plainSize+title+pad), longWant, false},
+		{"v2.4 plain size at the end", makeTag(4, 0, title+plainSize+longPad), longWant, false},
+		{"v2.3 false unsynchronisation flag", makeTag(3, tagFlagUnsync, falseFlag("\x00")+longPad), bigEndianWant, false},
+		{"v2.4 false unsynchronisation flag", makeTag(4, tagFlagUnsync, falseFlag("\x00")+longPad), bigEndianWant, false},
+		{"v2.4 false unsynchronisation flag of the frame", makeTag(4, 0, falseFlag("\x02")+longPad), bigEndianWant, false},
 		{"v2.3 extended header", makeTag(3, tagFlagExtended, "\x00\x00\x00\x06\x00\x00\x00\x00\x00\x00"+testSYLTFrameV23+pad), lyrics, false},
 		{"v2.4 extended header", makeTag(4, tagFlagExtended, "\x00\x00\x00\x06\x01\x00"+testSYLTFrame+pad), lyrics, false},
 		{"empty frame", makeTag(4, 0, "TXXX\x00\x00\x00\x00\x00\x00"+testSYLTFrame+pad), lyrics, false},
@@ -263,7 +276,11 @@ func TestReadSYLT_RareTags(t *testing.T) {
 		{"unknown tag flag", makeTag(4, 0x08, testSYLTFrame+pad), lyrics, true},
 		{"invalid data after the lyrics", makeTag(4, 0, testSYLTFrame+"?!ab\x00\x00\x00\x05\x00\x00hello"+pad), lyrics, true},
 		{"frame after the lyrics is too long", makeTag(4, 0, testSYLTFrame+"TPE1\x00\x00\x7f\x7f\x00\x00abc"+pad), lyrics, true},
-		{"frame before the lyrics has an invalid id", makeTag(4, 0, "tit2"+title[4:]+testSYLTFrame+title), lyrics, true},
+		{"frame before the lyrics has an invalid id", makeTag(4, 0, invalidID+testSYLTFrame+title), lyrics, true},
+		{"two frames before the lyrics have an invalid id", makeTag(4, 0, invalidID+invalidID+testSYLTFrame+pad), lyrics, true},
+		{"frame with an invalid id after long lyrics", makeTag(4, 0, longLyrics+invalidID+longPad), longWant, true},
+		{"size of the lyrics is too large", makeTag(4, 0, tooLarge+longPad), lyrics + "[00:03.072] TPE1\n", true},
+		{"few bytes after the lyrics", makeTag(4, 0, testSYLTFrame+"junk"), lyrics, true},
 		{"cut off after the lyrics", cut(makeTag(4, 0, testSYLTFrame+title), 3), lyrics, true},
 		{"cut off in the lyrics", cut(makeTag(4, 0, "SYLT\x00\x00\x00\x1b\x00\x00"+"\x03eng\x02\x01\x00"+"Hello\x00\x00\x00\x03\xe8"+"Missing\x00\x00\x00"), 1), lyrics, true},
 	}
@@ -274,16 +291,21 @@ func TestReadSYLT_RareTags(t *testing.T) {
 				mp3 += testAudio
 			}
 			mp3Path, lrcPath := writeTestInput(t, mp3)
+			export, exportCode := strings.ReplaceAll(tt.want, "] ", "]"), 0
+			if tt.name == "cut off in the lyrics" || tt.name == "size of the lyrics is too large" {
+				export, exportCode = "", 1 // the lyrics themselves are damaged
+			}
 			for _, mode := range []struct {
-				args []string
-				want string
+				args     []string
+				want     string
+				wantCode int
 			}{
-				{[]string{mp3Path}, "Language: eng\n" + tt.want},
-				{[]string{"--export", mp3Path}, strings.ReplaceAll(tt.want, "] ", "]")},
+				{[]string{mp3Path}, "Language: eng\n" + tt.want, 0},
+				{[]string{"--export", mp3Path}, export, exportCode},
 			} {
 				stdout, stderr, code := runCLI(t, mode.args...)
-				if stdout != mode.want || code != 0 {
-					t.Errorf("%q: stdout = %q, exit code = %d, want %q and 0 (stderr: %q)", mode.args, stdout, code, mode.want, stderr)
+				if stdout != mode.want || code != mode.wantCode {
+					t.Errorf("%q: stdout = %q, exit code = %d, want %q and %d (stderr: %q)", mode.args, stdout, code, mode.want, mode.wantCode, stderr)
 				}
 				if got := strings.HasPrefix(stderr, "Warning: the ID3 tag is damaged"); got != tt.damaged || !tt.damaged && stderr != "" {
 					t.Errorf("%q: stderr = %q, want a warning: %v", mode.args, stderr, tt.damaged)
@@ -451,6 +473,7 @@ func FuzzParseTag(f *testing.F) {
 	const title = "TIT2\x00\x00\x00\x06\x00\x00\x03Title"
 	f.Add([]byte(makeTag(3, 0xC0, "\x00\x00\x00\x06\x00\x00\x00\x00\x00\x00"+title) + testAudio))
 	f.Add([]byte(makeTag(4, 0xD0, "\x00\x00\x00\x06\x01\x00"+title) + "3DI\x04\x00\x10\x00\x00\x00\x16" + testAudio))
+	f.Add([]byte(makeTag(4, 0, "tit2"+title[4:]+"junk")))
 	f.Add([]byte(makeTag(4, 0, "TALB\x00\x00\x00\xc8\x00\x02"+strings.Repeat("\xff\x00", 100)+title)))
 
 	f.Fuzz(func(t *testing.T, data []byte) {

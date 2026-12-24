@@ -13,7 +13,7 @@ import (
 
 // exportLRC returns the lyrics in one language as LRC. Unless langGiven is set, the MP3 file must have lyrics in one language only.
 func exportLRC(mp3File, lang string, langGiven bool) (string, error) {
-	frames, version, err := readSYLTFrames(mp3File)
+	frames, version, damaged, err := readSYLTFrames(mp3File)
 	if err != nil {
 		return "", err
 	}
@@ -23,7 +23,11 @@ func exportLRC(mp3File, lang string, langGiven bool) (string, error) {
 	newest := map[string][]LyricEntry{}
 	timedByWord := map[string]bool{}
 	for i, frame := range frames {
-		entries, frameLang, joined, err := readLines(frame, version)
+		entries, frameLang, joined, complete, err := readLines(frame, version)
+		if err == nil && damaged && !complete {
+			// Wrong lines in an LRC file would go unnoticed.
+			err = errors.New("the lyrics are damaged")
+		}
 		if err == nil && len(entries) == 0 {
 			err = errors.New("no lyrics")
 		}
@@ -65,14 +69,14 @@ func exportLRC(mp3File, lang string, langGiven bool) (string, error) {
 	return lrc, nil
 }
 
-// readLines returns the lyric lines of a SYLT frame. See cleanEntries for joined.
-func readLines(frame []byte, version byte) (lines []LyricEntry, lang string, joined bool, err error) {
-	entries, lang, err := readSYLTFrame(frame, version)
+// readLines returns the lyric lines of a SYLT frame. See cleanEntries for joined and parseSYLT for complete.
+func readLines(frame []byte, version byte) (lines []LyricEntry, lang string, joined, complete bool, err error) {
+	entries, lang, complete, err := readSYLTFrame(frame, version)
 	if err != nil {
-		return nil, "", false, err
+		return nil, "", false, false, err
 	}
 	lines, joined = cleanEntries(entries)
-	return lines, lang, joined, nil
+	return lines, lang, joined, complete, nil
 }
 
 var (
