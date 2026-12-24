@@ -1,15 +1,25 @@
 # go-sylt usage guide
 
-> **Status:** this guide describes version 1.0, which is not released yet. Earlier versions work differently, see [Changes from 0.3.0](#changes-from-030). `go-sylt --version` shows the installed version.
+`go-sylt` reads and writes synced lyrics (SYLT) in MP3 files.
 
-go-sylt reads and writes synced lyrics (SYLT) in MP3 files.
+- [Get started](#get-started)
+- [Operations](#operations)
+  - [Read lyrics](#read-lyrics)
+  - [Write lyrics](#write-lyrics)
+    - [Folder](#folder)
+- [Reference](#reference)
+  - [Options](#options)
+  - [Output](#output)
+  - [Pipes](#pipes)
+  - [Messages](#messages)
+  - [Exit codes](#exit-codes)
+  - [Invalid combinations](#invalid-combinations)
+  - [Supported files](#supported-files)
+  - [What is stored](#what-is-stored)
+- [Scripts and agents](#scripts-and-agents)
+- [Changes from 0.3](#changes-from-03)
 
-- **Start here:** [Choose a command](#choose-a-command)
-- **Operations:** [Read](#read), [Write](#write), [Folder](#folder)
-- **Reference:** [Options](#options), [Output](#output), [Pipes](#pipes), [Messages](#messages), [Exit codes](#exit-codes), [Invalid combinations](#invalid-combinations), [Supported files](#supported-files), [What is stored](#what-is-stored)
-- **Automation:** [Scripts and agents](#scripts-and-agents), [Stability](#stability)
-
-## Choose a command
+## Get started
 
 ```
 go-sylt [options] <mp3>             Read
@@ -17,7 +27,7 @@ go-sylt [options] <mp3> <lyrics>    Write
 go-sylt [options] <folder>          Folder
 ```
 
-The paths decide the operation. Options only change the details.
+Typical usage:
 
 | Goal | Command | Original song |
 | --- | --- | --- |
@@ -30,45 +40,45 @@ The paths decide the operation. Options only change the details.
 
 ## Operations
 
-### Read
+### Read lyrics
 
 ```
 go-sylt [--lang <code>] <mp3>
 ```
 
-| | |
+| Read lyrics | |
 | --- | --- |
 | Input | One MP3 file, or `-` |
 | stdout | The lyrics as LRC, one `[mm:ss.mmm]text` line per lyric line |
 | Files written | None |
 | Options | `--lang`, `--logging` |
 
-- If the song has lyrics in several languages, `--lang` is required. Without it, go-sylt lists the languages and exits with 1.
+- If the song has lyrics in several languages, `--lang` is required. Without it, `go-sylt` lists the languages and exits with 1.
 - If the song has no lyrics, or none in the language from `--lang`, the exit code is 3.
 - Lyrics that are timed by word become whole lines. Each line keeps its start time.
 
-### Write
+### Write lyrics
+
+You can write lyrics to one song, or to a folder with many songs. The new lyrics replace the ones that a song already has in the same language. Other languages, all other tags, the cover and the audio stay the same.
 
 ```
 go-sylt [--lang <code>] [-o <path>] [--with-plain-text] <mp3> <lyrics>
 ```
 
-| | |
+| Write to a file | |
 | --- | --- |
 | Input | The MP3 file, then the lyrics file. One of them can be `-` |
 | stdout | The path of the written file |
 | Files written | One, see [Output](#output) |
 | Options | `--lang`, `-o`, `--with-plain-text`, `--logging` |
 
-The new lyrics replace the lyrics that the song has in the same language. Other languages, all other tags, the cover and the audio stay the same.
-
-### Folder
+#### Folder
 
 ```
 go-sylt [-r] [-y] [--max-depth <n>] [--parallel <n>] [--lang <code>] [-o <folder>] [--with-plain-text] <folder>
 ```
 
-| | |
+| Write to a folder | |
 | --- | --- |
 | Input | One folder |
 | stdout | The path of each written file, one per line, in no fixed order |
@@ -76,7 +86,7 @@ go-sylt [-r] [-y] [--max-depth <n>] [--parallel <n>] [--lang <code>] [-o <folder
 | Options | All |
 
 1. **Match:** `song.mp3` gets the lyrics from `song.lrc`, `song.srt` or `song.vtt` in the same folder. The extensions can be in upper or lower case.
-2. **Ask:** go-sylt counts the matches and asks before it writes. Enter means no, and the exit code is then 1. `--yes` skips the question.
+2. **Ask:** `go-sylt` counts the matches and asks before it writes. Enter means no, and the exit code is then 1. `--yes` skips the question.
 3. **Write:** a song that fails does not stop the others. The exit code is 1 if any song failed.
 
 ```
@@ -86,7 +96,7 @@ Add lyrics to 214 songs in Album? This writes 214 new files (about 1.7 GB). [y/N
 | Case | Result |
 | --- | --- |
 | The song has no lyrics file | Skipped |
-| The song has several lyrics files | Fails, because go-sylt cannot know which one is right |
+| The song has several lyrics files | Fails, because `go-sylt` cannot know which one is right |
 | The song name ends in ` - sylt` or ` - sylt-<number>` | Skipped, because it is the result of an earlier run |
 | No song has a lyrics file | No question, exit code 3 |
 | The folder contains links to other folders | Not followed |
@@ -94,7 +104,7 @@ Add lyrics to 214 songs in Album? This writes 214 new files (about 1.7 GB). [y/N
 
 Memory use does not grow with the number of songs.
 
-To change the original songs, run Write on each of them:
+To change the original songs, write to them one by one:
 
 ```bash
 for song in Album/*.mp3; do
@@ -102,7 +112,9 @@ for song in Album/*.mp3; do
 done
 ```
 
-## Options
+## Reference
+
+### Options
 
 | Option | Value | Default | Works with | Meaning |
 | --- | --- | --- | --- | --- |
@@ -110,7 +122,7 @@ done
 | `-o`, `--output` | File, folder, `-` or no value | No value | Write, Folder | Where to write, see [Output](#output) |
 | `--with-plain-text` | | Off | Write, Folder | Also store the lyrics without times, for players that ignore synced lyrics |
 | `-r`, `--recursive` | | Off | Folder | Include subfolders |
-| `--max-depth` | 1 or more | 10 | Folder with `-r` | Levels of subfolders to include. go-sylt warns if it leaves out deeper ones |
+| `--max-depth` | 1 or more | 10 | Folder with `-r` | Levels of subfolders to include. `go-sylt` warns if it leaves out deeper ones |
 | `--parallel` | 1 to 64 | 4, or the number of CPU cores if that is lower | Folder | Songs to process at the same time |
 | `-y`, `--yes` | | Off | Folder | Write without asking |
 | `--logging` | `none`, `error`, `warning`, `info` | `info` | Read, Write, Folder | How much to report, see [Messages](#messages) |
@@ -122,7 +134,7 @@ done
 - Short options cannot be joined: use `-r -y`, not `-ry`.
 - For a path that starts with `-`, add `./` in front, or put `--` before the paths.
 
-## Output
+### Output
 
 | `-o` | Write | Folder |
 | --- | --- | --- |
@@ -133,12 +145,12 @@ done
 
 - **Automatic names** never overwrite a file. They use the first free name: `song - sylt.mp3`, `song - sylt-1.mp3`, `song - sylt-2.mp3`.
 - **`-o` without a value** works only as the last word or directly before another option. Otherwise the next word is its value.
-- **A path that does not exist** is taken as a file name. go-sylt creates only the subfolders for `-r`, so the output folder itself must exist.
-- **An existing file** must be an MP3 file or empty. go-sylt refuses to overwrite anything else, such as a lyrics file.
+- **A path that does not exist** is taken as a file name. `go-sylt` creates only the subfolders for `-r`, so the output folder itself must exist.
+- **An existing file** must be an MP3 file or empty. `go-sylt` refuses to overwrite anything else, such as a lyrics file.
 
-If `-o` is the song itself, go-sylt first writes the complete new version to `song.mp3.go-sylt.tmp`, then copies it into the song. The song keeps its permissions, links and Finder tags. If the computer crashes during the copy, the `.tmp` file is complete, and the next run says what to do.
+If `-o` is the song itself, `go-sylt` first writes the complete new version to `song.mp3.go-sylt.tmp`, then copies it into the song. The song keeps its permissions, links and Finder tags. If the computer crashes during the copy, the `.tmp` file is complete, and the next run says what to do.
 
-## Pipes
+### Pipes
 
 The file name `-` means "use the pipe instead of a file".
 
@@ -160,7 +172,7 @@ curl -s https://example.com/song.mp3 | go-sylt -o - - song.lrc > new.mp3
 - There is only one stdin, so the song and the lyrics cannot both be `-`.
 - On Windows, use PowerShell 7.4 or newer, or `cmd`. Older PowerShell versions change the data in `|` and `>`.
 
-## Messages
+### Messages
 
 stdout contains only results: lyrics, paths or the MP3. All messages go to stderr.
 
@@ -173,7 +185,7 @@ stdout contains only results: lyrics, paths or the MP3. All messages go to stder
 
 The question before a folder run always appears on stderr, whatever the level.
 
-## Exit codes
+### Exit codes
 
 | Code | Meaning |
 | --- | --- |
@@ -182,14 +194,14 @@ The question before a folder run always appears on stderr, whatever the level.
 | 3 | No lyrics found: none in the song, or no song in the folder has a lyrics file |
 | 130 | Interrupted, for example with Ctrl-C. No half-written song stays behind |
 
-## Invalid combinations
+### Invalid combinations
 
-go-sylt exits with 1 before it writes anything:
+`go-sylt` exits with 1 before it writes anything if the command line is invalid, for example:
 
 | Combination | Reason |
 | --- | --- |
-| No path, or more than two | go-sylt needs one or two |
-| The same option with two different values | go-sylt cannot know which one is right |
+| No path, or more than two | `go-sylt` needs one or two |
+| The same option with two different values | `go-sylt` cannot know which one is right |
 | Read with `-o` or `--with-plain-text` | They only apply to writing. Use `>` to save the lyrics |
 | `-r`, `--max-depth`, `--parallel` or `--yes` without a folder | They only apply to folders |
 | `--max-depth` without `-r` | There are no subfolders to limit |
@@ -199,9 +211,9 @@ go-sylt exits with 1 before it writes anything:
 | Write with `-` as the song, and no `-o <file>` or `-o -` | An automatic name needs a file name |
 | A folder without `--yes`, and no terminal to ask on | Nobody can answer the question |
 
-## Supported files
+### Supported files
 
-go-sylt checks the content of a file, not its extension. The only exception is [matching files in a folder](#folder), which goes by name.
+`go-sylt` checks the content of a file, not its extension. The only exception is [matching files in a folder](#folder), which goes by name.
 
 **Songs:** MP3 files with an ID3v2.3 tag, an ID3v2.4 tag or no tag. Convert ID3v2.2 tags first, for example with [Kid3](https://kid3.kde.org). If a tag is damaged, reading shows what it can find and warns, and writing is refused.
 
@@ -215,7 +227,7 @@ go-sylt checks the content of a file, not its extension. The only exception is [
 
 End times and formatting tags such as `<i>` are left out. The LRC `[offset:]` tag is applied, and its other tags, such as `[ti:]`, are ignored.
 
-## What is stored
+### What is stored
 
 | | ID3v2.3 | ID3v2.4, or no tag before |
 | --- | --- | --- |
@@ -228,24 +240,20 @@ End times and formatting tags such as `<i>` are left out. The LRC `[offset:]` ta
 
 ## Scripts and agents
 
-1. Pass `--yes` for folders. Without a terminal, go-sylt cannot ask.
+1. Pass `--yes` for folders. Without a terminal, `go-sylt` cannot ask.
 2. Check the exit code: 0 is success, 3 means no lyrics.
 3. Take the path of a new file from stdout. The number in an automatic name cannot be predicted.
-4. Do not parse stderr. Use `--logging error` to keep it short.
+4. Do not parse stderr, because its text can change in any version. Use `--logging error` to keep it short.
 
 ```bash
 new=$(go-sylt --logging error song.mp3 song.lrc) || exit 1
 ```
 
-## Stability
+## Changes from 0.3
 
-From 1.0 on, the commands, options, defaults, exit codes and stdout stay compatible until 2.0. The text on stderr can change in any version.
+`go-sylt song.mp3` and `go-sylt --lang eng song.mp3 song.lrc` still work. `--lang`, `--version` and `--help` already exist in 0.3, and all other options are new.
 
-## Changes from 0.3.0
-
-`go-sylt song.mp3` and `go-sylt --lang eng song.mp3 song.lrc` still work. `--lang`, `--version` and `--help` already exist in 0.3.0, and all other options are new.
-
-| Case | 0.3.0 | 1.0 |
+| Case | 0.3 | 1.x |
 | --- | --- | --- |
 | Writing the same song again | Replaces `song - sylt.mp3` | Writes `song - sylt-1.mp3` |
 | Lyrics in the same language | Kept next to the new ones | Replaced |
