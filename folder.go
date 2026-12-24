@@ -28,7 +28,7 @@ type folderOptions struct {
 	yes       bool // do not ask
 }
 
-// folderRun adds lyrics to the songs in a folder. It goes through the folder twice, first to count and to ask, then to write. This way, it does not need to remember the songs.
+// folderRun goes through a folder twice, to count the songs and to write them, so that it does not need to remember them.
 type folderRun struct {
 	folder string
 	folderOptions
@@ -47,19 +47,24 @@ func processFolder(folder string, folderOpts folderOptions, opts options) error 
 	if err := run.walk(folder, 0, true, run.count); err != nil {
 		return err
 	}
-	if run.matched > 0 {
-		if !run.yes {
-			if err := ask(run.question()); err != nil {
-				return err
-			}
-		}
-		if err := run.write(); err != nil {
+	if run.matched > 0 && !run.yes {
+		if err := ask(run.question()); err != nil {
 			return err
 		}
 	}
+	return run.finish(run.write())
+}
 
+// finish prints the summary and returns an error if the run has no result, where err is what stopped it early.
+func (run *folderRun) finish(err error) error {
+	msg, folder := run.opts.msg, run.folder
+	if err != nil && run.added > 0 {
+		msg.leaveOut("%v", err)
+	}
 	msg.info("added: %d, skipped: %d, failed: %d", run.added, run.skipped, run.failed)
 	switch {
+	case err != nil && run.added == 0:
+		return err
 	case run.added == 0 && run.failed > 0:
 		return fmt.Errorf("no song in %s could be processed", folder)
 	case run.added == 0:
@@ -70,7 +75,7 @@ func processFolder(folder string, folderOpts folderOptions, opts options) error 
 	return nil
 }
 
-// walk calls visit for each song in the folder, and in its subfolders if the options say so. If report is set, it reports the subfolders that it leaves out.
+// walk calls visit for each song in the folder and the subfolders that the options include, and reports the others if report is set.
 func (run *folderRun) walk(folder string, level int, report bool, visit func(song string)) error {
 	f, err := os.Open(folder)
 	if err != nil {
@@ -111,7 +116,7 @@ func (run *folderRun) walk(folder string, level int, report bool, visit func(son
 	}
 }
 
-// isSongName reports whether the name is that of a song. Results of earlier runs are not songs, and neither are files such as "._song.mp3", which macOS puts on external disks.
+// isSongName reports whether the name is that of a song, but not of an earlier result or of a file such as "._song.mp3", which macOS puts on external disks.
 func isSongName(name string) bool {
 	return strings.EqualFold(filepath.Ext(name), ".mp3") && !strings.HasPrefix(name, "._") && !hasAutomaticName(name)
 }
@@ -125,7 +130,7 @@ func (run *folderRun) messagesFor(song string) *messages {
 	return &messages{stdout: msg.stdout, stderr: msg.stderr, level: msg.level, song: song}
 }
 
-// count adds the song to the numbers for the question. It reports songs that will not be written, so that the user knows before answering.
+// count adds the song to the numbers for the question, or reports why it will not be written, so that the user knows before answering.
 func (run *folderRun) count(song string) {
 	msg := run.messagesFor(song)
 	info, err := os.Stat(song)
@@ -155,7 +160,7 @@ func (run *folderRun) count(song string) {
 	}
 }
 
-// lyricsFiles returns the lyrics files with the same name as the song. It asks the file system for each name, because macOS can store the same name in two Unicode forms.
+// lyricsFiles asks the file system for each lyrics file with the name of the song, because macOS can store the same name in two Unicode forms.
 func lyricsFiles(song string) []string {
 	base := strings.TrimSuffix(song, filepath.Ext(song))
 	var paths []string
@@ -181,7 +186,7 @@ func sameEntry(a, b string) bool {
 	return errA == nil && errB == nil && os.SameFile(infoA, infoB)
 }
 
-// isLyricsFile reports whether path is a file with content. It is also true for a file that cannot be examined, so that reading it reports the cause.
+// isLyricsFile reports whether path is a file with content, or one that cannot be examined, so that reading it reports the cause.
 func isLyricsFile(path string) bool {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -190,7 +195,7 @@ func isLyricsFile(path string) bool {
 	return info.Mode()&specialFile == 0 && info.Size() > 0
 }
 
-// outputFolder returns the folder for the new version of the song. With -o, the subfolders stay the same.
+// outputFolder returns the folder for the new version of the song, which has the same subfolders with -o.
 func (run *folderRun) outputFolder(song string) string {
 	folder := filepath.Dir(song)
 	if run.opts.output == "" {
@@ -232,7 +237,10 @@ func readAnswer(question string, in io.Reader, out io.Writer) error {
 	if _, err := io.WriteString(out, question); err != nil {
 		return err
 	}
-	answer, _ := bufio.NewReader(in).ReadString('\n') // no answer means no
+	answer, err := bufio.NewReader(in).ReadString('\n')
+	if err != nil { // Ctrl-D leaves the cursor behind the question
+		_, _ = io.WriteString(out, "\n")
+	}
 	switch strings.ToLower(strings.TrimSpace(answer)) {
 	case "y", "yes":
 		return nil
@@ -240,8 +248,11 @@ func readAnswer(question string, in io.Reader, out io.Writer) error {
 	return errors.New("nothing was written")
 }
 
-// write adds the lyrics to the songs that count has found.
+// write adds the lyrics to as many songs as count has found.
 func (run *folderRun) write() error {
+	if run.matched == 0 {
+		return nil
+	}
 	songs := make(chan string)
 	var workers sync.WaitGroup
 	for i := 0; i < run.parallel; i++ {
@@ -258,15 +269,17 @@ func (run *folderRun) write() error {
 		if info, err := os.Stat(song); err == nil && info.Mode()&specialFile != 0 || errors.Is(err, fs.ErrNotExist) {
 			return
 		}
-		if len(lyricsFiles(song)) == 1 {
-			found++
+		if len(lyricsFiles(song)) != 1 {
+			return
+		}
+		if found++; found <= run.matched { // the user has not agreed to more
 			songs <- song
 		}
 	})
 	close(songs)
 	workers.Wait()
-	if found != run.matched {
-		run.opts.msg.leaveOut("the folder has changed: %d of %s were processed", found, plural(run.matched, "song"))
+	if err == nil && found != run.matched {
+		run.opts.msg.leaveOut("the folder has changed from %s to %d, so not all are processed", plural(run.matched, "song"), found)
 	}
 	return err
 }
@@ -274,17 +287,10 @@ func (run *folderRun) write() error {
 func (run *folderRun) writeSong(song string) {
 	opts := run.opts
 	opts.msg = run.messagesFor(song)
-	var err error
-	if opts.output != "" {
-		opts.output = run.outputFolder(song)
-		err = os.MkdirAll(opts.output, 0777)
-	}
-	if err == nil {
-		if lyrics := lyricsFiles(song); len(lyrics) == 1 {
-			err = processFiles(song, lyrics[0], opts)
-		} else {
-			err = errors.New("the lyrics file has changed")
-		}
+	opts.folder = run.outputFolder(song)
+	err := errors.New("the lyrics file has changed")
+	if lyrics := lyricsFiles(song); len(lyrics) == 1 {
+		err = processFiles(song, lyrics[0], opts)
 	}
 
 	run.mu.Lock()

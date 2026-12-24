@@ -277,6 +277,7 @@ type options struct {
 	lang      string
 	plainText bool
 	output    string // see writeSong
+	folder    string // for a new file instead of output, created if it is missing
 	msg       *messages
 }
 

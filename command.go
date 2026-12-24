@@ -101,7 +101,7 @@ func parseCommand(args []string) (*command, error) {
 	}
 }
 
-// numberFrom returns a check for a whole number. If high is 0, there is no upper limit.
+// numberFrom returns a check for a whole number, without an upper limit if high is 0.
 func numberFrom(low, high int) func(string) (string, error) {
 	return func(value string) (string, error) {
 		n, err := strconv.Atoi(value)

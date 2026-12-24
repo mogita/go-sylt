@@ -75,7 +75,7 @@ func main() {
 
 // run does what the command line asks for and returns the exit code.
 func run(args []string) int {
-	msg := &messages{stdout: os.Stdout, stderr: os.Stderr, level: levelInfo}
+	msg := &messages{stdout: pipeWriter{os.Stdout}, stderr: os.Stderr, level: levelInfo}
 	currentVersion := buildVersion(debug.ReadBuildInfo())
 	help := fmt.Sprintf(helpText, currentVersion)
 	versionText := fmt.Sprintf("go-sylt version %s %s/%s", currentVersion, runtime.GOOS, runtime.GOARCH)

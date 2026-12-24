@@ -1,16 +1,19 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 )
 
-// testFolder creates a folder with the given files. MP3 files get test audio, and lyrics files get their own path as the lyrics.
+// testFolder creates a folder with the given files, where each lyrics file has its own path as the lyrics.
 func testFolder(t *testing.T, names ...string) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -37,7 +40,7 @@ func sortedLines(text string) []string {
 	return lines
 }
 
-// checkFolder runs the command with --yes and checks its lines, which have no fixed order. The paths in written and the keys of lyrics use slashes. In wantStderr, %s stands for the folder.
+// checkFolder runs the command with --yes and checks its lines, which have no fixed order, where %s in wantStderr stands for the folder.
 func checkFolder(t *testing.T, args []string, dir string, wantCode int, wantStderr string, written ...string) {
 	t.Helper()
 	stdout, stderr, code := runCLI(t, append([]string{"--yes", "--lang", "eng", dir}, args...)...)
@@ -295,9 +298,105 @@ func TestFolder_Question(t *testing.T) {
 	}
 
 	for answer, want := range map[string]bool{"y\n": true, " YES \r\n": true, "y": true, "\n": false, "": false, "n\n": false, "yep\n": false} {
+		wantOutput := "Sure? "
+		if !strings.HasSuffix(answer, "\n") {
+			wantOutput += "\n"
+		}
 		var out strings.Builder
-		if err := readAnswer("Sure? ", strings.NewReader(answer), &out); (err == nil) != want || out.String() != "Sure? " {
+		if err := readAnswer("Sure? ", strings.NewReader(answer), &out); (err == nil) != want || out.String() != wantOutput {
 			t.Errorf("answer %q: error = %v, output = %q, want accepted: %v", answer, err, out.String(), want)
+		}
+	}
+}
+
+// The folder can change while the question is open.
+func TestFolder_Changes(t *testing.T) {
+	for _, tt := range []struct {
+		matched, wantAdded int
+		wantStderr         string
+	}{
+		{1, 1, "Error: the folder has changed from 1 song to 2, so not all are processed\n"},
+		{2, 2, ""},
+		{3, 2, "Error: the folder has changed from 3 songs to 2, so not all are processed\n"},
+	} {
+		dir := testFolder(t, "a.mp3", "a.lrc", "b.mp3", "b.lrc")
+		var stderr strings.Builder
+		run := &folderRun{folder: dir, folderOptions: folderOptions{parallel: 1}, matched: tt.matched,
+			opts: options{lang: "eng", msg: &messages{stdout: io.Discard, stderr: &stderr, level: levelError}}}
+		if err := run.finish(run.write()); err != nil {
+			t.Fatal(err)
+		}
+		if run.added != tt.wantAdded || stderr.String() != tt.wantStderr || run.opts.msg.incomplete != (tt.wantStderr != "") {
+			t.Errorf("%d songs before: added %d, stderr = %q, incomplete = %v, want %d and %q", tt.matched, run.added, stderr.String(), run.opts.msg.incomplete, tt.wantAdded, tt.wantStderr)
+		}
+	}
+}
+
+// An error in the middle of a run must not hide the songs that are already written.
+func TestFolder_StopsEarly(t *testing.T) {
+	stopped := errors.New("the disk is gone")
+	for added, want := range map[int]int{0: exitError, 2: exitIncomplete} {
+		msg := &messages{}
+		run := &folderRun{added: added, opts: options{msg: msg}}
+		if err := run.finish(stopped); msg.exitCode(err) != want || (err == nil) != (added > 0) {
+			t.Errorf("%d songs added: error = %v, exit code = %d, want %d", added, err, msg.exitCode(err), want)
+		}
+	}
+}
+
+func TestFolder_FailureLeavesNoFolder(t *testing.T) {
+	dir, output := testFolder(t, "bad/a.mp3", "bad/a.lrc", "blank/b.mp3", "blank/b.lrc", "good/c.mp3", "good/c.lrc"), t.TempDir()
+	writeTestFile(t, filepath.Join(dir, "bad", "a.mp3"), "RIFF....WAVE")
+	writeTestFile(t, filepath.Join(dir, "blank", "b.lrc"), "\n")
+	if _, _, code := runCLI(t, "-y", "-r", "-o", output, dir); code != exitIncomplete {
+		t.Errorf("exit code = %d, want %d", code, exitIncomplete)
+	}
+	checkDir(t, output, "good")
+}
+
+// The reader closes the pipe after the first path, while other songs are being written.
+func TestFolder_ClosedPipe(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no SIGPIPE")
+	}
+	var names []string
+	for i := 0; i < 40; i++ {
+		names = append(names, fmt.Sprintf("%d.mp3", i), fmt.Sprintf("%d.lrc", i))
+	}
+	dir := testFolder(t, names...)
+	song := makeTag(4, 0, "") + strings.Repeat("audio", 100000)
+	for i := 0; i < 40; i++ {
+		writeTestFile(t, filepath.Join(dir, fmt.Sprintf("%d.mp3", i)), song)
+	}
+	for run := 0; run < 3; run++ {
+		reader, writer, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := cliCommand("-y", "--parallel", "16", dir)
+		cmd.Stdout = writer
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		_ = writer.Close()
+		_, _ = reader.Read(make([]byte, 10))
+		_ = reader.Close()
+		_ = cmd.Wait() // the exit code is checked below
+		if code := cmd.ProcessState.ExitCode(); code != 128+int(syscall.SIGPIPE) {
+			t.Errorf("the command ended with %v, want exit code 141", cmd.ProcessState)
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		info, err := entry.Info()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.HasSuffix(entry.Name(), ".tmp") || strings.HasSuffix(entry.Name(), ".mp3") && info.Size() < int64(len(song)) {
+			t.Errorf("unfinished file: %s with %d bytes", entry.Name(), info.Size())
 		}
 	}
 }

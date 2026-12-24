@@ -111,7 +111,7 @@ Add lyrics to 214 songs in Album? This writes 214 new files (about 1.7 GB). [y/N
 | No song has a lyrics file | No question, exit code 3 |
 | The folder contains links to other folders | Not followed |
 | `-r` finds subfolders below the default depth | Left out, exit code 4 |
-| The same folder is processed again | Writes new copies with the next free number. The question says how many songs already have a copy |
+| The same folder is processed again | Writes new copies with the next free number. The question says how many songs already have a first copy, such as `song - sylt.mp3` |
 
 To repeat only the songs that failed, write to them one by one. The errors name them.
 
