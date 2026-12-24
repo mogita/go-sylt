@@ -59,9 +59,28 @@ func isMP3(path string) bool {
 		return false
 	}
 	defer func() { _ = f.Close() }()
-	tag, audio, err := parseTag(f)
-	// Only a file that starts with a tag can cause an error here.
-	return err != nil || checkAudio(path, tag, audio) == nil
+
+	r := bufio.NewReaderSize(f, audioProbeSize)
+	header, _ := r.Peek(id3HeaderSize) // a short file has no tag
+	size, tagged := tagSize(header)
+	_, _ = r.Discard(size) // a damaged tag can be longer than the file
+	return checkAudio(path, id3Tag{exists: tagged}, r) == nil
+}
+
+// tagSize returns the size of the whole tag, or false if the header is not that of an ID3v2 tag, such as in a text that starts with "ID3".
+func tagSize(header []byte) (size int, ok bool) {
+	if len(header) < id3HeaderSize || !bytes.HasPrefix(header, []byte("ID3")) || header[3] < 2 || header[3] > 4 {
+		return 0, false
+	}
+	body, ok := decodeSynchsafe(header[6:])
+	if !ok {
+		return 0, false
+	}
+	size = id3HeaderSize + int(body)
+	if header[3] == 4 && header[5]&tagFlagFooter != 0 {
+		size += id3HeaderSize
+	}
+	return size, true
 }
 
 // hasMP3Frame reports whether data contains two MP3 frames in a row, or starts with one frame and ends before the next.

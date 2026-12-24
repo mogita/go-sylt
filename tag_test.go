@@ -514,3 +514,17 @@ func TestParseTag_HugeFrameSize(t *testing.T) {
 		}
 	}
 }
+
+// Reading shows an invalid language as "und", so writing "und" must replace it.
+func TestWrite_ReplacesInvalidLanguage(t *testing.T) {
+	const title = "TIT2\x00\x00\x00\x06\x00\x00\x03Title"
+	for _, invalid := range []string{"\x00\x00\x00", "e1g"} {
+		old := strings.Replace(testSYLTFrame, "eng", invalid, 1) + "USLT\x00\x00\x00\x08\x00\x00\x03" + invalid + "\x00old"
+		mp3Path, lrcPath := writeTestInput(t, makeTag(4, 0, old+title)+testAudio)
+		if err := processFiles(mp3Path, lrcPath, options{lang: "und", plainText: true}); err != nil {
+			t.Fatal(err)
+		}
+		want := title + "USLT\x00\x00\x00\x0a\x00\x00\x03und\x00Hello" + strings.Replace(testSYLTFrame, "eng", "und", 1)
+		checkContent(t, getOutputPath(mp3Path), makeTag(4, 0, want+strings.Repeat("\x00", id3PaddingBytes))+testAudio)
+	}
+}

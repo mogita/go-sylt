@@ -179,7 +179,8 @@ func TestAutomaticName(t *testing.T) {
 	for name, want := range map[string][2]string{
 		"song.mp3":       {"song - sylt.mp3", "song - sylt-12.mp3"},
 		"a.b.MP3":        {"a.b - sylt.MP3", "a.b - sylt-12.MP3"},
-		"song":           {"song - sylt", "song - sylt-12"},
+		"song":           {"song - sylt.mp3", "song - sylt-12.mp3"},
+		"01. Intro":      {"01. Intro - sylt.mp3", "01. Intro - sylt-12.mp3"},
 		"dir/a song.mp3": {"a song - sylt.mp3", "a song - sylt-12.mp3"},
 	} {
 		if got := [2]string{automaticName(name, 0), automaticName(name, 12)}; got != want {
@@ -235,6 +236,19 @@ func TestWriteSong_AutomaticNames(t *testing.T) {
 	}
 }
 
+func TestWriteSong_PathWithHyphen(t *testing.T) {
+	mp3Path, lrcPath := writeTestInput(t, testAudio)
+	dir := filepath.Dir(mp3Path)
+	if err := os.Rename(mp3Path, filepath.Join(dir, "-song.mp3")); err != nil {
+		t.Fatal(err)
+	}
+	cmd := cliCommand("--logging", "error", "./-song.mp3", lrcPath)
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil || string(out) != "./-song - sylt.mp3\n" {
+		t.Errorf("output = %q, error = %v", out, err)
+	}
+}
+
 func TestWriteSong_FailureLeavesNoFile(t *testing.T) {
 	mp3Path, lrcPath := writeTestInput(t, "RIFF....WAVE")
 	folder := t.TempDir()
@@ -256,7 +270,7 @@ func TestWriteSong_ExistingFile(t *testing.T) {
 	writeTestFile(t, target, testAudio)
 	outputPathLink(t, os.Symlink, "target", link)
 	for _, output := range []string{link, target} {
-		writeTestFile(t, target, "ID3 old")
+		writeTestFile(t, target, makeTag(2, 0, "old")+testAudio)
 		stdout, stderr, code := runCLI(t, "--logging", "warning", "--lang", "eng", "-o", output, mp3Path, lrcPath)
 		if stdout != output+"\n" || stderr != "" || code != 0 {
 			t.Errorf("stdout = %q, stderr = %q, exit code = %d, want only %s", stdout, stderr, code, output)

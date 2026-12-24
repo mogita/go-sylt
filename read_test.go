@@ -14,6 +14,11 @@ func syltFrame(lang string, entries ...LyricEntry) string {
 	return string(appendFrame(nil, 4, []byte("SYLT"), 0, 0, buildSYLT(entries, lang)))
 }
 
+// syltFrameWithDescription returns a whole ID3v2.4 SYLT frame in English with one line.
+func syltFrameWithDescription(text string) string {
+	return string(appendFrame(nil, 4, []byte("SYLT"), 0, 0, []byte("\x03eng\x02\x01translation\x00"+text+"\x00\x00\x00\x03\xe8")))
+}
+
 func writeTestMP3(t *testing.T, content string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "song.mp3")
@@ -66,8 +71,13 @@ func TestRead_SelectsFrame(t *testing.T) {
 		empty   = syltFrame("fra")
 		blank   = syltFrame("fra", LyricEntry{"\n", 1000})
 		badTime = strings.Replace(eng, "eng\x02", "eng\x01", 1)
+
+		described    = syltFrameWithDescription("Hallo")
+		describedNew = syltFrameWithDescription("Hola")
+		compressed   = string(appendFrame(nil, 4, []byte("SYLT"), 0, 0x08, []byte("compressed")))
 	)
 	const engLRC, engNewLRC, zhoLRC = "[00:01.000]Hello\n", "[00:01.000]Hello again\n", "[00:01.000]你好\n"
+	twice := []string{"Error: the MP3 file has 2 SYLT frames in language eng, but only one can be printed"}
 
 	tests := []struct {
 		name       string
@@ -83,8 +93,15 @@ func TestRead_SelectsFrame(t *testing.T) {
 		{"missing language", eng + zho, []string{"--lang", "jpn"}, "", []string{"no lyrics found in language jpn", "eng, zho"}},
 		{"language that cannot be read", badTime + zho, []string{"--lang", "eng"}, "", []string{"Error: skipped SYLT frame 1", "cannot be read"}},
 		{"another language that cannot be read", badTime + zho, []string{"--lang", "zho"}, zhoLRC, []string{"Warning: skipped SYLT frame 1"}},
-		{"same language twice", eng + engNew, nil, engNewLRC, []string{"Warning", "2 SYLT frames", "eng"}},
-		{"same language twice with another one", eng + zho + engNew, []string{"--lang", "eng"}, engNewLRC, []string{"Warning", "2 SYLT frames"}},
+		{"same language twice", eng + engNew, nil, engNewLRC, twice},
+		{"same language twice with another one", eng + zho + engNew, []string{"--lang", "eng"}, engNewLRC, twice},
+		{"description last", eng + described, nil, engLRC, twice},
+		{"description first", described + eng, []string{"--lang", "eng"}, engLRC, twice},
+		{"only one with a description", described, nil, "[00:01.000]Hallo\n", nil},
+		{"only descriptions", described + describedNew, nil, "[00:01.000]Hola\n", twice},
+		{"compressed", compressed, nil, "", []string{"the frame is compressed", "cannot be read"}},
+		{"compressed with a language", compressed, []string{"--lang", "eng"}, "", []string{"the frame is compressed", "cannot be read"}},
+		{"compressed next to the language", compressed + eng, []string{"--lang", "eng"}, engLRC, []string{"Error: skipped SYLT frame 1: the frame is compressed"}},
 		{"one frame of another language twice", eng + zho + engNew, []string{"--lang", "zho"}, zhoLRC, nil},
 		{"frames that cannot be read", badTime + zho + empty + blank, nil, zhoLRC, []string{"Error: skipped SYLT frame 1: unsupported timestamp", "Warning: skipped SYLT frame 3", "frame 4: it has no text"}},
 		{"no frame can be read", badTime, nil, "", []string{"Error: skipped SYLT frame 1", "cannot be read"}},

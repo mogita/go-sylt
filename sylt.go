@@ -63,6 +63,14 @@ func normalizeLanguageCode(lang string) (string, error) {
 
 var lineEndRegexp = regexp.MustCompile(`\r\n?|\n`)
 
+// frameLanguage returns the normalized language of a lyrics frame, or "und" for an invalid one.
+func frameLanguage(raw string) string {
+	if lang, err := normalizeLanguageCode(raw); err == nil {
+		return lang
+	}
+	return defaultLang
+}
+
 // parseLyrics reads LRC, SRT or WebVTT, sorts the entries by time as the ID3v2 spec asks of SYLT, and calls leftOut with the number of each line that it cannot read.
 func parseLyrics(content string, leftOut func(line int)) ([]LyricEntry, error) {
 	lines, numbers := splitLines(content)
@@ -114,11 +122,7 @@ var (
 	lrcMetadataRegex = regexp.MustCompile(`^(?:\[\s*[A-Za-z#]\w*\s*:(?:[^\[\]]|\[[^\[\]]*\])*\]\s*)+$`)
 )
 
-// parseLRC parses LRC format. Lines may contain one or more leading
-// timestamps such as [mm:ss], [mm:ss.xx] or [mm:ss:xx]; each timestamp
-// produces an entry pointing at the same text. Word marks such as
-// [mm:ss.xx] or <mm:ss.xx> are removed from the text. The [offset:ms] tag is
-// applied, and leftOut gets the numbers of the lines that cannot be parsed.
+// parseLRC reads lines with one or more timestamps, without word marks such as <mm:ss.xx>, applies the [offset:ms] tag, and calls leftOut with the number of each line that it cannot read.
 func parseLRC(lines []string, leftOut func(line int)) []LyricEntry {
 	// The offset applies to the whole file, so it must be known before any timestamp is converted.
 	var offset int64
@@ -253,7 +257,7 @@ func inputName(path string) string {
 	return path
 }
 
-// openInput opens an input file. The kind completes the error message.
+// openInput opens an input file, whose kind completes the error message.
 func openInput(kind, path string) (*os.File, error) {
 	if path == stdio {
 		return os.Stdin, nil
@@ -289,6 +293,9 @@ func processFiles(mp3File, lyricsFile string, opts options) error {
 	opts.msg.info("added %d lines in language %s", len(entries), opts.lang)
 	if path == stdio {
 		return nil
+	}
+	if strings.HasPrefix(path, "-") {
+		path = "./" + path // so that other commands do not take it for an option
 	}
 	return opts.msg.result(path)
 }

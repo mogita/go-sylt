@@ -13,7 +13,7 @@ import (
 	"strings"
 )
 
-// option is a command line option. It refuses an empty value, and a second value that differs from the first.
+// option is a command line option that refuses an empty value, and a second value that differs from the first.
 type option struct {
 	value  string
 	set    bool
@@ -55,7 +55,7 @@ type command struct {
 	listLanguages, plainText, version, help option
 }
 
-// parseCommand reads the arguments. Options can stand anywhere, and "--" ends them.
+// parseCommand reads the arguments, where options can stand anywhere before "--".
 func parseCommand(args []string) (*command, error) {
 	c := &command{}
 	c.lang.check = normalizeLanguageCode
@@ -122,7 +122,7 @@ func (c *command) folder() bool {
 
 func isFolder(path string) bool {
 	info, err := os.Stat(path)
-	return err == nil && info.IsDir()
+	return path != stdio && err == nil && info.IsDir()
 }
 
 // validate returns an error if the paths and options do not fit together.

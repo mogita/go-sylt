@@ -60,6 +60,7 @@ go-sylt --list-languages <mp3>
 | Options | `--lang`, `--list-languages`, `--logging` |
 
 - If the song has lyrics in several languages, `--lang` is required. Without it, the exit code is 1. `--list-languages` shows the codes.
+- If the song has several lyrics in the same language, `go-sylt` prints the ones without a description. If that does not decide, it prints the last ones. The exit code is 4.
 - If the song has no lyrics, or none in the language from `--lang`, the exit code is 3.
 - If the tag is damaged or a part of the lyrics cannot be read, `go-sylt` prints what it can read, and the exit code is 4. If it cannot read anything, the exit code is 1.
 - Lyrics that are timed by word become whole lines. Each line keeps its start time.
@@ -156,7 +157,7 @@ done
 | `-o <file>` | That file. **An existing MP3 file is overwritten** | Error |
 | `-o -` | The MP3 goes to stdout | Error |
 
-- **Automatic names** never overwrite a file. They use the first free name: `song - sylt.mp3`, `song - sylt-1.mp3`, `song - sylt-2.mp3`.
+- **Automatic names** never overwrite a file, and they always end in `.mp3`. They use the first free name: `song - sylt.mp3`, `song - sylt-1.mp3`, `song - sylt-2.mp3`.
 - **A new file** must have a name that ends in `.mp3`, in a folder that exists. `go-sylt` refuses other new names, because `Tagged` can be a file or a missing folder.
 - **An output folder** must exist. `go-sylt` creates only the subfolders for `-r`.
 - **An existing file** is overwritten without a question if it is an MP3 file or empty. `go-sylt` refuses to overwrite anything else, such as a lyrics file.

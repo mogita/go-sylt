@@ -41,7 +41,7 @@ func TestParseCommand(t *testing.T) {
 	}
 }
 
-// These are the rules of "Invalid combinations" in USAGE.md. None of the commands may write anything.
+// The rules come from "Invalid combinations" in USAGE.md.
 func TestInvalidCommands(t *testing.T) {
 	mp3Path, lrcPath := writeTestInput(t, testAudio)
 	dir := filepath.Dir(mp3Path)
@@ -49,7 +49,9 @@ func TestInvalidCommands(t *testing.T) {
 	if err := os.Mkdir(folder, 0755); err != nil {
 		t.Fatal(err)
 	}
-	writeTestFile(t, notes, "my notes")
+	writeTestFile(t, notes, "ID3 tags, my notes")
+	taggedFLAC := filepath.Join(dir, "flac.mp3")
+	writeTestFile(t, taggedFLAC, "ID3\x02\x00\x00\x00\x00\x00\x03abcfLaC\x00\x00\x00\x22")
 	if runtime.GOOS == "windows" {
 		writeTestFile(t, pipe, "text")
 	} else {
@@ -91,6 +93,7 @@ func TestInvalidCommands(t *testing.T) {
 		{"a song from stdin has no name", []string{"-o", folder, "-", lrcPath}},
 		{"is not an MP3 file: " + lrcPath, []string{"-o", lrcPath, mp3Path, lrcPath}},
 		{"is not an MP3 file: " + notes, []string{"-o", notes, mp3Path, lrcPath}},
+		{"is not an MP3 file: " + taggedFLAC, []string{"-o", taggedFLAC, mp3Path, lrcPath}},
 		{broken, []string{"-o", broken, mp3Path, lrcPath}},
 		{pipe, []string{"-o", pipe, mp3Path, lrcPath}},
 	}
@@ -102,9 +105,19 @@ func TestInvalidCommands(t *testing.T) {
 	}
 	checkContent(t, mp3Path, testAudio)
 	checkContent(t, lrcPath, testLRC)
-	checkContent(t, notes, "my notes")
-	checkDir(t, dir, "broken.mp3", "folder", "notes.mp3", "pipe.mp3", "song.lrc", "song.mp3")
+	checkContent(t, notes, "ID3 tags, my notes")
+	checkDir(t, dir, "broken.mp3", "flac.mp3", "folder", "notes.mp3", "pipe.mp3", "song.lrc", "song.mp3")
 	checkDir(t, folder)
+}
+
+func TestSpellingsOfHelp(t *testing.T) {
+	mp3Path, lrcPath := writeTestInput(t, testAudio)
+	for arg, want := range map[string]string{"-help": "Usage:", "--h": "Usage:", "--help=true": "Usage:", "-version": "go-sylt version", "--version=true": "go-sylt version"} {
+		if stdout, stderr, code := runCLI(t, arg, mp3Path, lrcPath); !strings.Contains(stdout, want) || stderr != "" || code != 0 {
+			t.Errorf("%s: stdout = %q, stderr = %q, exit code = %d", arg, stdout, stderr, code)
+		}
+	}
+	checkDir(t, filepath.Dir(mp3Path), "song.lrc", "song.mp3")
 }
 
 func TestHelpWinsOverErrors(t *testing.T) {

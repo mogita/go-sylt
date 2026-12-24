@@ -72,17 +72,24 @@ func run(args []string) int {
 	msg := &messages{stdout: os.Stdout, stderr: os.Stderr, level: levelInfo}
 	currentVersion := buildVersion(debug.ReadBuildInfo())
 	help := fmt.Sprintf(helpText, currentVersion)
+	versionText := fmt.Sprintf("go-sylt version %s %s/%s", currentVersion, runtime.GOOS, runtime.GOARCH)
 	switch {
 	case wants(args, "-h", "--help"):
 		return msg.exitCode(msg.result(help))
 	case wants(args, "--version"):
-		return msg.exitCode(msg.result(fmt.Sprintf("go-sylt version %s %s/%s", currentVersion, runtime.GOOS, runtime.GOARCH)))
+		return msg.exitCode(msg.result(versionText))
 	case len(args) == 0:
 		fmt.Fprintln(os.Stderr, help)
 		return exitError
 	}
 
 	c, err := parseCommand(args)
+	switch {
+	case err == nil && c.help.on(): // other spellings, such as -help
+		return msg.exitCode(msg.result(help))
+	case err == nil && c.version.on():
+		return msg.exitCode(msg.result(versionText))
+	}
 	if err == nil {
 		if c.logging.set {
 			msg.level, _ = parseLogLevel(c.logging.value) // the option has checked it

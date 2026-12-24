@@ -71,11 +71,13 @@ func sameFile(a, b string) bool {
 	return errA == nil && errB == nil && os.SameFile(infoA, infoB)
 }
 
-// automaticName returns the name for the new version of a song, such as "song - sylt.mp3". Later versions get the numbers 1, 2 and so on.
+// automaticName returns the name for a new version of a song: "song - sylt.mp3", then "song - sylt-1.mp3" and so on.
 func automaticName(mp3File string, number int) string {
-	base := filepath.Base(mp3File)
-	ext := filepath.Ext(base)
-	name := strings.TrimSuffix(base, ext) + " - sylt"
+	name, ext := filepath.Base(mp3File), ".mp3"
+	if end := filepath.Ext(name); strings.EqualFold(end, ext) {
+		name, ext = strings.TrimSuffix(name, end), end
+	}
+	name += " - sylt"
 	if number > 0 {
 		name += fmt.Sprintf("-%d", number)
 	}

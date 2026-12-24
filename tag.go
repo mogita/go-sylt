@@ -160,7 +160,7 @@ func isLyricsFrame(frame []byte, version byte, id, lang string) bool {
 	}
 
 	encoding, descriptor := data[0], data[descriptorAt:]
-	if encoding > encodingUTF8 || !strings.EqualFold(string(data[1:4]), lang) {
+	if encoding > encodingUTF8 || !strings.EqualFold(frameLanguage(string(data[1:4])), lang) {
 		return false
 	}
 	if (encoding == encodingUTF16BOM || encoding == encodingUTF16BE) && bomByteOrder(descriptor) != nil {

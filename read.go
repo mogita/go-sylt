@@ -11,10 +11,11 @@ import (
 type lyrics struct {
 	lines       []LyricEntry
 	timedByWord bool // the song has a time for each word or syllable
-	frames      int  // number of SYLT frames, of which the last one is used
+	described   bool // the frame has a description, or cannot be replaced by writing
+	frames      int  // number of SYLT frames in this language, of which only one is used
 }
 
-// findLyrics returns the lyrics of an MP3 file by language, and the languages in their original order. If lang is set, problems with other languages do not make the result incomplete.
+// findLyrics returns the lyrics of an MP3 file by language, with the languages in their original order, and only reports other languages as missing if lang is empty.
 func findLyrics(mp3File, lang string, msg *messages) (langs []string, found map[string]lyrics, err error) {
 	frames, version, err := readSYLTFrames(mp3File, msg)
 	if err != nil {
@@ -24,11 +25,9 @@ func findLyrics(mp3File, lang string, msg *messages) (langs []string, found map[
 	found = map[string]lyrics{}
 	unreadable := false
 	for i, frame := range frames {
-		lines, frameLang, joined, complete, err := readLines(frame, version)
-		if frameLang, _ = normalizeLanguageCode(frameLang); frameLang == "" {
-			frameLang = defaultLang
-		}
-		wanted := lang == "" || frameLang == lang
+		lines, rawLang, joined, complete, err := readLines(frame, version)
+		frameLang := frameLanguage(rawLang)
+		wanted := lang == "" || frameLang == lang || rawLang == "" // an unreadable frame can have any language
 		if err != nil {
 			unreadable = msg.skipFrame(i+1, err, wanted) || unreadable
 			continue
@@ -40,10 +39,18 @@ func findLyrics(mp3File, lang string, msg *messages) (langs []string, found map[
 			msg.warn("skipped SYLT frame %d: it has no text", i+1)
 			continue
 		}
-		if found[frameLang].frames == 0 {
+
+		song := found[frameLang]
+		if song.frames == 0 {
 			langs = append(langs, frameLang)
 		}
-		found[frameLang] = lyrics{lines, joined, found[frameLang].frames + 1}
+		// Writing replaces the frame without a description, so that one comes first, then the newest.
+		described := !isLyricsFrame(frame, version, "SYLT", frameLang)
+		if song.frames == 0 || song.described || !described {
+			song.lines, song.timedByWord, song.described = lines, joined, described
+		}
+		song.frames++
+		found[frameLang] = song
 	}
 
 	if len(langs) == 0 || lang != "" && found[lang].frames == 0 && unreadable {
@@ -52,7 +59,7 @@ func findLyrics(mp3File, lang string, msg *messages) (langs []string, found map[
 	return langs, found, nil
 }
 
-// readLRC returns the lyrics in one language as LRC. If lang is empty, the MP3 file must have lyrics in one language only.
+// readLRC returns the lyrics in one language as LRC, which must be the only one if lang is empty.
 func readLRC(mp3File, lang string, msg *messages) (string, error) {
 	langs, found, err := findLyrics(mp3File, lang, msg)
 	if err != nil {
@@ -69,7 +76,7 @@ func readLRC(mp3File, lang string, msg *messages) (string, error) {
 
 	song := found[lang]
 	if song.frames > 1 {
-		msg.warn("the MP3 file has %d SYLT frames in language %s, using the last one", song.frames, lang)
+		msg.leaveOut("the MP3 file has %d SYLT frames in language %s, but only one can be printed", song.frames, lang)
 	}
 	if song.timedByWord {
 		msg.warn("the lyrics are timed by word, but LRC keeps only the start time of each line")
@@ -81,7 +88,7 @@ func readLRC(mp3File, lang string, msg *messages) (string, error) {
 	return lrc, nil
 }
 
-// readLines returns the lyric lines of a SYLT frame. See cleanEntries for joined and parseSYLT for complete.
+// readLines returns the lyric lines of a SYLT frame, with joined from cleanEntries and complete from parseSYLT.
 func readLines(frame []byte, version byte) (lines []LyricEntry, lang string, joined, complete bool, err error) {
 	entries, lang, complete, err := readSYLTFrame(frame, version)
 	if err != nil {
@@ -97,8 +104,9 @@ var (
 	lineEndRegex   = regexp.MustCompile(`[\r\n]\s*$`)
 )
 
-// cleanEntries puts each lyric line on one text line and leaves out lines without text. Files that time each word or syllable mark a new line with a line break before or after the text. If there is one between two texts, the texts without it are joined, and joined is true if there are any. A line break elsewhere, such as in an entry that only clears the display, says nothing about the timing.
+// cleanEntries returns one entry per lyric line, and joins texts that are timed by word if line breaks show where the lines start.
 func cleanEntries(entries []LyricEntry) (lines []LyricEntry, joined bool) {
+	// Only a line break between two texts marks a line, not one in an entry that just clears the display.
 	marked, sawText, endsLine := false, false, false
 	for _, entry := range entries {
 		if strings.TrimSpace(entry.Text) == "" {
@@ -132,7 +140,7 @@ func cleanEntries(entries []LyricEntry) (lines []LyricEntry, joined bool) {
 	return lines, joined
 }
 
-// formatLRC writes one LRC line per entry. It also counts the lines that parseLRC does not read back as the same entry, such as text with a word mark like <00:12.50>.
+// formatLRC writes one LRC line per entry, and counts the lines that parseLRC reads back differently, such as text with a word mark like <00:12.50>.
 func formatLRC(entries []LyricEntry) (lrc string, changed int) {
 	var b strings.Builder
 	for _, entry := range entries {
