@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"runtime/debug"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -21,6 +22,9 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+// cliLock lets runCLI start only one command at a time. With -cover, two commands that end at the same time can fail to write the same coverage file.
+var cliLock sync.Mutex
+
 // runCLI runs the real command and returns what it printed and its exit code.
 func runCLI(t *testing.T, args ...string) (stdout, stderr string, code int) {
 	t.Helper()
@@ -28,7 +32,9 @@ func runCLI(t *testing.T, args ...string) (stdout, stderr string, code int) {
 	cmd := exec.Command(os.Args[0], args...)
 	cmd.Env = append(os.Environ(), "GO_SYLT_TEST_MAIN=1")
 	cmd.Stdout, cmd.Stderr = &outBuf, &errBuf
+	cliLock.Lock()
 	_ = cmd.Run() // callers check the exit code
+	cliLock.Unlock()
 	return outBuf.String(), errBuf.String(), cmd.ProcessState.ExitCode()
 }
 
