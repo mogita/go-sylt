@@ -22,7 +22,7 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// cliLock lets runCLI start only one command at a time. With -cover, two commands that end at the same time can fail to write the same coverage file.
+// cliLock keeps two commands from writing the same coverage file at the same time, which can fail.
 var cliLock sync.Mutex
 
 // runCLI runs the real command and returns what it printed and its exit code.

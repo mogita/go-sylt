@@ -35,7 +35,7 @@ func outputPathLink(t *testing.T, link func(string, string) error, target, path 
 	}
 }
 
-// makePipe creates a named pipe, or skips the test. Windows has no pipes in folders, but Git for Windows brings a mkfifo that creates an ordinary file with another name.
+// makePipe creates a named pipe, or skips the test on Windows, where the mkfifo of Git creates an ordinary file.
 func makePipe(t *testing.T, path string) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
