@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"os/signal"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -19,10 +20,12 @@ var unfinished = struct {
 
 var interrupted atomic.Bool
 
-// handleSignals removes the unfinished files after Ctrl-C, a termination signal or a closed pipe, then lets the signal end the program, because an exit code would not stop a shell loop.
+// handleSignals removes the unfinished files after Ctrl-C, a termination signal or a closed pipe, then exits with 141 after a closed pipe and lets any other signal end the program, because an exit code would not stop a shell loop.
 func handleSignals() {
 	signals := make(chan os.Signal, 1)
-	for _, s := range []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGPIPE} {
+	signal.Notify(signals, syscall.SIGTERM, syscall.SIGPIPE)
+	// Go can only tell for these two whether the parent process ignores them, as nohup does.
+	for _, s := range []os.Signal{os.Interrupt, syscall.SIGHUP} {
 		if !signal.Ignored(s) {
 			signal.Notify(signals, s)
 		}
@@ -36,7 +39,7 @@ func handleSignals() {
 			_ = os.Remove(f.Name())
 		}
 		// Go ignores SIGPIPE from a process, Linux ignores any signal for process 1, as in a container, and Windows cannot send them.
-		if p, err := os.FindProcess(os.Getpid()); err == nil && s != syscall.SIGPIPE && p.Pid != 1 {
+		if p, err := os.FindProcess(os.Getpid()); err == nil && s != syscall.SIGPIPE && p.Pid != 1 && runtime.GOOS != "windows" {
 			signal.Reset(s) // not for SIGPIPE, or another failed write would end the program without the exit code
 			if p.Signal(s) == nil {
 				time.Sleep(time.Second)
@@ -51,7 +54,7 @@ type pipeWriter struct{ file *os.File }
 
 func (w pipeWriter) Write(data []byte) (int, error) {
 	n, err := w.file.Write(data)
-	if errors.Is(err, syscall.EPIPE) && !signal.Ignored(syscall.SIGPIPE) {
+	if errors.Is(err, syscall.EPIPE) {
 		select {}
 	}
 	return n, err

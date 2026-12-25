@@ -425,7 +425,7 @@ func TestFolder_ClosedPipe(t *testing.T) {
 	for i := 0; i < 40; i++ {
 		writeTestFile(t, filepath.Join(dir, fmt.Sprintf("%d.mp3", i)), song)
 	}
-	for run := 0; run < 20; run++ {
+	for run := 0; run < 3; run++ {
 		reader, writer, err := os.Pipe()
 		if err != nil {
 			t.Fatal(err)

@@ -84,6 +84,40 @@ func TestClosedPipe(t *testing.T) {
 	}
 }
 
+// endlessOutput keeps writing from several goroutines, so that some writes always fail while handleSignals ends the program.
+func endlessOutput() {
+	handleSignals()
+	for i := 0; i < 4; i++ {
+		go func() {
+			for {
+				_, _ = os.Stdout.WriteString("a")
+			}
+		}()
+	}
+	select {}
+}
+
+func TestClosedPipe_EndlessOutput(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no SIGPIPE")
+	}
+	for run := 0; run < 3; run++ {
+		reader, writer, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = reader.Close()
+		cmd := cliCommand()
+		cmd.Env = append(cmd.Env, "GO_SYLT_TEST_MAIN=endless output")
+		cmd.Stdout = writer
+		_ = cmd.Run() // the exit code is checked below
+		_ = writer.Close()
+		if code := cmd.ProcessState.ExitCode(); code != 128+int(syscall.SIGPIPE) {
+			t.Errorf("the command ended with %v, want exit code 141", cmd.ProcessState)
+		}
+	}
+}
+
 func TestClosedStandardFiles(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the test needs a shell that can close files")
