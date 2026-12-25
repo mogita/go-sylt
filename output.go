@@ -30,6 +30,7 @@ func writeSong(mp3File string, entries []LyricEntry, opts options) (path string,
 		return "", err
 	}
 	defer func() { _ = src.Close() }()
+	warnInterrupted(mp3File, opts.msg)
 	newTag, audio, err := addLyrics(mp3File, src, entries, opts)
 	if err != nil {
 		return "", err

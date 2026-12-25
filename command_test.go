@@ -57,6 +57,8 @@ func TestInvalidCommands(t *testing.T) {
 	} else {
 		makePipe(t, pipe)
 	}
+	damaged, largeTag := filepath.Join(dir, "damaged.mp3"), "ID3\x04\x00\x00\xff\xff\xff\xff"+strings.Repeat("\x00", audioProbeSize)+testAudio
+	writeTestFile(t, damaged, largeTag)
 	broken := filepath.Join(dir, "broken.mp3")
 	outputPathLink(t, os.Symlink, "missing", broken)
 
@@ -94,6 +96,7 @@ func TestInvalidCommands(t *testing.T) {
 		{"is not an MP3 file: " + lrcPath, []string{"-o", lrcPath, mp3Path, lrcPath}},
 		{"is not an MP3 file: " + notes, []string{"-o", notes, mp3Path, lrcPath}},
 		{"is not an MP3 file: " + taggedFLAC, []string{"-o", taggedFLAC, mp3Path, lrcPath}},
+		{"its ID3 tag is damaged", []string{"-o", damaged, mp3Path, lrcPath}},
 		{broken, []string{"-o", broken, mp3Path, lrcPath}},
 		{pipe, []string{"-o", pipe, mp3Path, lrcPath}},
 	}
@@ -106,7 +109,8 @@ func TestInvalidCommands(t *testing.T) {
 	checkContent(t, mp3Path, testAudio)
 	checkContent(t, lrcPath, testLRC)
 	checkContent(t, notes, "ID3 tags, my notes")
-	checkDir(t, dir, "broken.mp3", "flac.mp3", "folder", "notes.mp3", "pipe.mp3", "song.lrc", "song.mp3")
+	checkContent(t, damaged, largeTag)
+	checkDir(t, dir, "broken.mp3", "damaged.mp3", "flac.mp3", "folder", "notes.mp3", "pipe.mp3", "song.lrc", "song.mp3")
 	checkDir(t, folder)
 }
 

@@ -66,7 +66,7 @@ func parseTag(r io.Reader) (tag id3Tag, audio *bufio.Reader, err error) {
 	}
 	size, ok := decodeSynchsafe(header[6:])
 	if !ok {
-		return id3Tag{}, nil, errors.New("invalid ID3 tag size")
+		return id3Tag{}, nil, errTagSize
 	}
 	if _, err := src.Discard(id3HeaderSize); err != nil {
 		return id3Tag{}, nil, err
@@ -134,15 +134,18 @@ func (t id3Tag) withSYLT(payload []byte) ([]byte, error) {
 	return append(out, make([]byte, id3PaddingBytes)...), nil
 }
 
-// removeLyrics removes the frames with the given id, "SYLT" or "USLT", that have the same language and no descriptor. A tag may hold only one such frame.
-func (t *id3Tag) removeLyrics(id, lang string) {
+// removeLyrics removes the frames with the given id, "SYLT" or "USLT", that have the same language and no descriptor, and returns them. A tag may hold only one such frame.
+func (t *id3Tag) removeLyrics(id, lang string) (removed [][]byte) {
 	var frames []byte
 	for frame, rest := nextFrame(t.frames, t.version); frame != nil; frame, rest = nextFrame(rest, t.version) {
-		if !isLyricsFrame(frame, t.version, id, lang) {
+		if isLyricsFrame(frame, t.version, id, lang) {
+			removed = append(removed, frame)
+		} else {
 			frames = append(frames, frame...)
 		}
 	}
 	t.frames = frames
+	return removed
 }
 
 // isLyricsFrame reports whether frame has the given id and language and an empty descriptor. It is false if the frame cannot be read.

@@ -201,6 +201,14 @@ func TestInPlace_Unfinished(t *testing.T) {
 		}
 		checkContent(t, mp3Path, testAudio)
 		checkContent(t, tmpPath, content)
+
+		// Runs that only read the song say that it can be damaged.
+		for _, args := range [][]string{{mp3Path}, {filepath.Join(dir, "link.mp3")}, {"-o", filepath.Join(dir, "new.mp3"), mp3Path, lrcPath}} {
+			_, stderr, _ := runCLI(t, args...)
+			if warned := strings.Contains(stderr, "can be damaged, because another run"); warned != strings.Contains(want, "damaged") {
+				t.Errorf("%q: %q: stderr = %q", content, args, stderr)
+			}
+		}
 	}
 }
 

@@ -209,6 +209,18 @@ func TestProcessFiles_ReplacesSYLT(t *testing.T) {
 	}
 }
 
+func TestWrite_WarnsAboutOtherContent(t *testing.T) {
+	for contentType, want := range map[string]string{
+		"\x01": "",
+		"\x05": "Warning: a SYLT frame with other content than lyrics (type 0x05) is replaced, because a tag can only have one in language eng\n",
+	} {
+		mp3Path, lrcPath := writeTestInput(t, makeTag(4, 0, "SYLT\x00\x00\x00\x0e\x00\x00\x03eng\x02"+contentType+"\x00Am\x00\x00\x00\x00\x01")+testAudio)
+		if _, stderr, code := runCLI(t, "--logging", "warning", "--lang", "eng", mp3Path, lrcPath); stderr != want || code != 0 {
+			t.Errorf("content type %q: stderr = %q, exit code = %d, want %q", contentType, stderr, code, want)
+		}
+	}
+}
+
 func TestRead_UnreadableFrames(t *testing.T) {
 	const (
 		lyrics      = "[00:01.000]Hello\n"

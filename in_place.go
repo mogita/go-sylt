@@ -10,6 +10,8 @@ import (
 	"syscall"
 )
 
+const newVersionSuffix = ".go-sylt.tmp"
+
 // updateInPlace adds the lyrics to the MP3 file itself. It writes the complete new version to a second file, then copies it into the MP3 file. The MP3 stays the same file, so the system keeps everything that belongs to it, such as its permissions and links.
 func updateInPlace(path string, entries []LyricEntry, opts options) error {
 	path, err := inPlaceTarget(path)
@@ -46,7 +48,7 @@ func replaceContent(path string, entries []LyricEntry, opts options) error {
 	defer func() { _ = song.Close() }()
 
 	// The name is fixed, so this file also keeps other runs away from the same MP3 file.
-	newPath := path + ".go-sylt.tmp"
+	newPath := path + newVersionSuffix
 	newFile, err := createUnfinished(newPath, os.O_RDWR, 0600)
 	if errors.Is(err, fs.ErrExist) {
 		return unfinishedError(path, newPath)
@@ -104,18 +106,34 @@ func writeComplete(f *os.File, tag []byte, audio io.Reader) error {
 
 // unfinishedError explains the second file of another run, which is either still active or was interrupted.
 func unfinishedError(path, newPath string) error {
-	complete := false
-	if f, err := os.Open(newPath); err == nil {
-		head := make([]byte, 3)
-		_, err = io.ReadFull(f, head)
-		complete = err == nil && string(head) == "ID3"
-		_ = f.Close()
-	}
 	advice := fmt.Sprintf("%s is unchanged: delete the .tmp file and try again", path)
-	if complete {
+	if isCompleteVersion(newPath) {
 		advice = fmt.Sprintf("%s can be damaged: copy the .tmp file, which is the complete new version, over it, then delete the .tmp file", path)
 	}
 	return fmt.Errorf("%s exists, so another run is active or was interrupted. If none is active, %s", newPath, advice)
+}
+
+// isCompleteVersion reports whether the second file of another run is complete, so that the MP3 file can be damaged.
+func isCompleteVersion(newPath string) bool {
+	f, err := os.Open(newPath)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+	head := make([]byte, 3)
+	_, err = io.ReadFull(f, head)
+	return err == nil && string(head) == "ID3"
+}
+
+// warnInterrupted warns if the MP3 file is only read, but another run was interrupted while it copied the new version into it.
+func warnInterrupted(path string, msg *messages) {
+	if path == stdio {
+		return
+	}
+	target, err := inPlaceTarget(path)
+	if newPath := target + newVersionSuffix; err == nil && isCompleteVersion(newPath) {
+		msg.warn("%s can be damaged, because another run is updating it or was interrupted, %s is the complete new version", path, newPath)
+	}
 }
 
 // checkUnchanged returns an error if the file at path is not the one that before describes, or if it changed since then.

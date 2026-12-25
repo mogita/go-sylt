@@ -348,7 +348,12 @@ func addLyrics(path string, src io.Reader, entries []LyricEntry, opts options) (
 	if opts.plainText {
 		tag.addUSLT(entries, opts.lang)
 	}
-	tag.removeLyrics("SYLT", opts.lang)
+	for _, frame := range tag.removeLyrics("SYLT", opts.lang) {
+		data, _ := frameData(frame, tag.version) // removeLyrics only removes frames that can be read
+		if data[5] != contentTypeLyrics {
+			opts.msg.warn("a SYLT frame with other content than lyrics (type 0x%02x) is replaced, because a tag can only have one in language %s", data[5], opts.lang)
+		}
+	}
 	newTag, err = tag.withSYLT(payload)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to build ID3 tag: %v", err)
@@ -549,6 +554,7 @@ func readSYLTFrames(mp3File string, msg *messages) (sylt [][]byte, version byte,
 		return nil, 0, err
 	}
 	defer func() { _ = f.Close() }()
+	warnInterrupted(mp3File, msg)
 
 	tag, audio, damage := parseTag(f)
 	if damage == nil {

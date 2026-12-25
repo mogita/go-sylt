@@ -69,7 +69,7 @@ go-sylt --list-languages <mp3>
 
 ### Write lyrics
 
-You can write lyrics to one song, or to a folder with many songs. The new lyrics replace the ones that a song already has in the same language, unless those have a description. With `--with-plain-text`, the same applies to its plain lyrics. Other languages, all other tags, the cover and the audio stay the same.
+You can write lyrics to one song, or to a folder with many songs. The new lyrics replace the ones that a song already has in the same language, unless those have a description. Other synced data in that place, such as chords, is replaced too, with a warning, because the ID3 standard allows only one such frame per language. With `--with-plain-text`, the same applies to its plain lyrics. Other languages, all other tags, the cover and the audio stay the same.
 
 ```
 go-sylt [--lang <code>] [-o <path>] [--with-plain-text] <mp3> <lyrics>
@@ -162,7 +162,7 @@ done
 - **An output folder** must exist. `go-sylt` creates only the subfolders for `-r`.
 - **An existing file** is overwritten without a question if it is an MP3 file or empty. `go-sylt` refuses to overwrite anything else, such as a lyrics file.
 
-If `-o` is the song itself, `go-sylt` first writes the complete new version to `song.mp3.go-sylt.tmp`, then copies it into the song. The song keeps its permissions, links and Finder tags. If the computer crashes during the copy, the `.tmp` file is complete, and the next run says what to do.
+If `-o` is the song itself, `go-sylt` first writes the complete new version to `song.mp3.go-sylt.tmp`, then copies it into the song. The song keeps its permissions, links and Finder tags. If the computer crashes during the copy, the `.tmp` file is complete. Every later run with this song reports that, and an update says what to do.
 
 ### Pipes
 
@@ -207,7 +207,7 @@ The question before a folder run always appears on stderr, whatever the level.
 | 0 | Success. The result is complete |
 | 1 | Error or wrong usage. There is no usable result. This includes answering the question with no |
 | 3 | No lyrics found: none in the song, in the lyrics file or in the language from `--lang`, or no song in the folder has a lyrics file. If something cannot be read, the code is 1 instead, because the lyrics can be there |
-| 4 | Incomplete. There is a result, but something is missing: lyrics that cannot be read, songs in a folder that failed, or subfolders below the default depth |
+| 4 | Incomplete. There is a result, but something is missing: lyrics that cannot be read, other lyrics in the same language, songs in a folder that failed, or subfolders below the default depth |
 | 129, 130, 143 | Stopped by a closed terminal, Ctrl-C or a termination signal. No half-written song stays behind, and a shell loop around `go-sylt` stops too |
 
 ### Invalid combinations
@@ -281,6 +281,7 @@ new=$(go-sylt --logging error song.mp3 song.lrc) || exit 1
 | stdout when writing | A success message | The path of the new file |
 | stdout when reading | `Language: eng`, then `[00:01.000] text` | `[00:01.000]text`. `--list-languages` prints the language |
 | Reading a song with several languages | Shows all of them | Needs `--lang` |
+| Reading a song with several lyrics in the same language | Shows all of them | Prints one of them, with exit code 4 |
 | `--lang` when reading | Ignored | Selects the language |
 | Lyrics format | Decided by the extension | Decided by the content |
 | Exit code if the song has no lyrics | 1 | 3 |

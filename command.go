@@ -182,7 +182,14 @@ func checkOutput(path string) error {
 	if info.Mode()&specialFile != 0 {
 		return fmt.Errorf("the output is not a regular file: %s", path)
 	}
-	if info.Size() > 0 && !isMP3(path) {
+	if info.Size() == 0 {
+		return nil
+	}
+	err = checkMP3(path)
+	if errors.Is(err, errTagSize) {
+		return fmt.Errorf("the output exists, but its ID3 tag is damaged, so go-sylt cannot tell whether it is an MP3 file: %s (%v)", path, err)
+	}
+	if err != nil {
 		return fmt.Errorf("the output exists and is not an MP3 file: %s", path)
 	}
 	return nil
