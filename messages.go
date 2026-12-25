@@ -79,10 +79,10 @@ func (m *messages) leaveOut(format string, args ...any) {
 
 // warnUnclear reports a text that can be wrong.
 func (m *messages) warnUnclear(text unclearText) {
-	hint := ""
-	if text.id == "APIC" {
-		hint = ", so please check the picture, too"
-	}
+	hint := map[string]string{
+		"APIC": ", so please check the picture, too",
+		"GEOB": ", so please check the attached file, too",
+	}[text.id]
 	m.warn("%s can be %q or %q, using %q%s", text.id, text.used, text.other, text.used, hint)
 }
 

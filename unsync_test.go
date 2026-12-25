@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,7 +22,7 @@ func testFrame(version byte, id, data string) string {
 	return string(appendFrame(nil, version, []byte(id), 0, 0, []byte(data)))
 }
 
-// unsyncLike inserts 0x00 between 0xFF and 0x00 or a byte of at least low, which is 0xE0 in the specification and 0x20 in TagLib#.
+// unsyncLike inserts 0x00 between 0xFF and 0x00 or a byte of at least low, which is 0xE0 in the specification and 0x20 in TagLib#, and in the specification also at the end.
 func unsyncLike(low byte, data string) string {
 	var b strings.Builder
 	for i := range []byte(data) {
@@ -29,6 +30,9 @@ func unsyncLike(low byte, data string) string {
 			b.WriteByte(0)
 		}
 		b.WriteByte(data[i])
+	}
+	if low == 0xE0 && strings.HasSuffix(data, "\xff") {
+		b.WriteByte(0)
 	}
 	return b.String()
 }
@@ -91,97 +95,174 @@ func TestWrite_FlaggedFrames(t *testing.T) {
 		taglib = 0x20
 		never  = 0 // the flag is wrong
 	)
-	latin := "\x03Artist"
-	littleEndian := "\x01\xff\xfeA\x00"
+	type frame struct {
+		low      byte
+		id, data string
+		format   byte // frameFlagUnsync, or 0x01 for a data length indicator
+	}
+	const png, jpeg = "\x89PNG", "\xff\xd8\xff\xe0\x00\x10JFIF\x00\xff\xdb\xff\x00\xff\xd9"
+	b := utf16BE
+	cover := func(mime, description, image string) string {
+		return "\x01" + mime + "\x00\x03" + b(description) + "\x00\x00" + image
+	}
+	rawTitle, encodedArtist := frame{never, "TIT2", "\x01\xff\xfeA\x00", 0}, frame{taglib, "TPE1", "\x01\xff\xfeA\x00", 0}
 	tests := []struct {
 		name       string
-		low        byte
-		id, data   string
-		other      string // data of a second frame
-		wantStderr string
+		version    byte
+		frames     []frame
+		want       string // data of the first frame if it is not kept
+		wantStderr string // without "Warning: " and the end of the line
 	}{
-		{"title from TagLib#", taglib, "TIT2", "\x01" + utf16BE("仿AB"), latin, ""},
-		{"comment from TagLib#", taglib, "COMM", "\x01eng" + utf16BE("一") + "\x00\x00" + utf16BE("仿AB"), latin, ""},
-		{"another text from TagLib# decides", taglib, "TIT2", "\x01" + utf16BE("一Ａ"), littleEndian, ""},
-		{"another text without encoding decides", never, "COMM", "\x01eng" + utf16BE("N一") + "\x00\x00" + utf16BE("N一"), littleEndian, ""},
-		{"text without BOM and encoding", never, "TIT2", "\x02\x00\xff\x00a\x00b", latin, ""},
-		{"Latin-1 description without encoding", never, "COMM", "\x00eng\xff\x00Text", latin, ""},
-		{"empty description without encoding", never, "WXXX", "\x01\xfe\xff\x00\x00http://example.com", latin, ""},
-		{"same text in both readings", never, "TIT2", "\x01" + utf16BE("仿") + "\x00\x00", littleEndian, ""},
+		{"title from TagLib#", 4, []frame{{taglib, "TIT2", "\x01" + b("仿AB"), 0}}, "", ""},
+		{"title from TagLib#", 3, []frame{{taglib, "TIT2", "\x01" + b("仿AB"), 0}}, "", ""},
+		{"comment from TagLib#", 4, []frame{{taglib, "COMM", "\x01eng" + b("一") + "\x00\x00" + b("仿AB"), 0}}, "", ""},
+		{"TXXX with two values from TagLib#", 4, []frame{{taglib, "TXXX", "\x01" + b("一人") + "\x00\x00" + b("A") + "\x00\x00" + b("B"), 0}}, "", ""},
+		{"URL with a space from TagLib#", 4, []frame{{taglib, "WXXX", "\x01" + b("一人") + "\x00\x00http://example.com/a b", 0}}, "", ""},
+		{"TIFF cover from TagLib#", 4, []frame{{taglib, "APIC", cover("image/tiff", "一人", "II*\x00"), 0}}, "", ""},
+		{"AVIF cover from TagLib#", 4, []frame{{taglib, "APIC", cover("image/avif", "一人", "\x00\x00\x00\x1cftypavif"), 0}}, "", ""},
+		{"linked cover from TagLib#", 4, []frame{{taglib, "APIC", cover("-->", "一人", "http://example.com/a.png"), 0}}, "", ""},
+		{"iTunes grouping from TagLib#", 4, []frame{{taglib, "GRP1", "\x01" + b("一人"), 0}}, "", ""},
+		{"terms of use from TagLib#", 4, []frame{{taglib, "USER", "\x01eng" + b("一人"), 0}}, "", ""},
+		{"data length of an encoded text", 4, []frame{{taglib, "TIT2", "\x01" + b("一Ａ"), 0x01}}, "", ""},
+		{"data length of a text without encoding", 4, []frame{{never, "TIT2", "\x01" + b("N一") + "\x00", 0x01}}, "", ""},
+		{"data length without a text", 4, []frame{{never, "PRIV", "o\x00\xff\x00A", 0x01}}, "", ""},
 
-		{"stray byte in an encoded title", spec, "TIT2", "\x02\x00\xff\x00", latin, ""},
-		{"same text in both readings of an encoded title", spec, "TIT2", "\x00\xff\x00", latin, ""},
-		{"cut character in an encoded title", spec, "TIT2", "\x01" + utf16BE("Hi") + "\xd8\x3c", latin, ""},
-		{"encoded link without a URL", spec, "WXXX", "\x01" + utf16BE("N") + "\x00\x00", latin, "Warning: WXXX can be \"N\" or \"\", using \"N\"\n"},
+		{"empty description without encoding", 4, []frame{{never, "WXXX", "\x01\xfe\xff\x00\x00http://example.com", 0}}, "", ""},
+		{"Latin-1 description without encoding", 4, []frame{{never, "COMM", "\x00eng\xff\x00Text", 0}}, "", ""},
+		{"text without BOM and encoding", 4, []frame{{never, "TIT2", "\x02\x00\xff\x00a\x00\xff\x00\x00", 0}, rawTitle}, "", ""},
 
-		{"unclear title", taglib, "TIT2", "\x01" + utf16BE("Ｂ倀"), latin, "Warning: TIT2 can be \"Ｂ倀\" or \"ÿ\\\"倀\", using \"Ｂ倀\"\n"},
+		{"another text from TagLib# decides", 4, []frame{{taglib, "TIT2", "\x01" + b("一Ａ"), 0}, encodedArtist}, "", ""},
+		{"another text without encoding decides", 4, []frame{{never, "PRIV", "o\x00\xff\x00A", 0}, rawTitle}, "", ""},
+		{"a frame with its own flag does not follow others", 4, []frame{{taglib, "PRIV", "o\x00\xffA", frameFlagUnsync}, rawTitle}, "", ""},
+		{"an encoded frame does not follow others", 4, []frame{{spec, "PRIV", "o\x00\xff\xe0", 0}, rawTitle}, "", ""},
+		{"a damaged frame does not decide", 4, []frame{{taglib, "PRIV", "o\x00\xffA", 0}, {spec, "COMM", "\x00eng\xff", 0}}, "", ""},
+		{"encoded JPEG cover", 4, []frame{{spec, "APIC", "\x00image/jpeg\x00\x03\x00" + jpeg, 0}, {spec, "COMM", "\x00eng\xff", 0}}, "", ""},
+
+		{"frames with their own flag decide together", 4, []frame{{never, "PRIV", "o\x00\xff\x00A", frameFlagUnsync}, {never, "TIT2", "\x01\xff\xfeA\x00", frameFlagUnsync}}, "", ""},
+		{"other frames contradict each other", 4, []frame{{taglib, "TIT2", "\x01" + b("一Ａ"), 0}, rawTitle, encodedArtist}, "\x01" + b("Nÿ!"), `TIT2 can be "Nÿ!" or "一Ａ", using "Nÿ!"`},
+		{"a frame that can be encoded proves nothing", 4, []frame{{spec, "WXXX", "\x01\xfe\xff\x00 P\x00", 0}, {taglib, "PRIV", "o\x00\xffA", 0}}, "\x01\xfe\xff\x00\x00 P\x00", ""},
+		{"a frame does not confirm itself", 4, []frame{{never, "TIT2", "\x02\x00\xff\x00a\x00b", 0}}, "\x02\x00\xffa\x00b", `TIT2 can be "ÿ愀" or "ÿab", using "ÿ愀"`},
+		{"encoded JPEG cover decides", 4, []frame{{spec, "WXXX", "\x01" + b("N") + "\x00\x00", 0}, {spec, "APIC", "\x00image/jpeg\x00\x03\x00" + jpeg, 0}}, "", ""},
+		{"encoded link without a URL", 4, []frame{{spec, "WXXX", "\x01" + b("N") + "\x00\x00", 0}}, "", `WXXX can be "N" or "", using "N"`},
+		{"encoded comment without a text", 4, []frame{{spec, "COMM", "\x01eng" + b("仿 一人"), 0}}, "", ""},
+		{"no reading makes sense", 4, []frame{{never, "TIT2", "\x01\x00\xff\x00a", 0}}, "\x01\x00\xffa", ""},
+		{"wrong data length of an encoded text", 4, []frame{{never, "TIT2", "\x01\xfe\xff\x00\x00H\x00i", 0x01}}, "\x01" + b("Hi"), ""},
+
+		{"stray byte in an encoded title", 4, []frame{{spec, "TIT2", "\x02\x00\xff\x00", 0}}, "", ""},
+		{"cut character in an encoded title", 4, []frame{{spec, "TIT2", "\x01" + b("Hi") + "\xd8\x3c", 0}}, "", ""},
+		{"stray byte after a title from TagLib#", 4, []frame{{taglib, "TIT2", "\x01" + b("ｱÿ") + "\x00", 0}}, "", `TIT2 can be "ｱÿ" or "ÿqÿ", using "ｱÿ"`},
+		{"stray byte does not decide for others", 4, []frame{{taglib, "UFID", "o\x00\xffA\xff\x00", 0}, {taglib, "TPE1", "\x01" + b("ｱÿ") + "\x00", 0}}, "", `TPE1 can be "ｱÿ" or "ÿqÿ", using "ｱÿ"`},
+		{"stray byte after a text without encoding", 4, []frame{{never, "TIT2", "\x01" + b("Hi") + "\x00", 0}}, "\x01\xfe\xffH\x00i\x00", `TIT2 can be "䠀椀" or "Hi", using "䠀椀"`},
+		{"same text in both readings of an encoded title", 4, []frame{{spec, "TIT2", "\x00\xff\x00", 0}}, "", ""},
+		{"same text in both readings of a comment", 4, []frame{{spec, "COMM", "\x00eng\xff", 0}}, "", ""},
+
+		{"unclear title", 4, []frame{{taglib, "TIT2", "\x01" + b("Ｂ倀"), 0}}, "", `TIT2 can be "Ｂ倀" or "ÿ\"倀", using "Ｂ倀"`},
+		{"unclear title", 3, []frame{{never, "TIT2", "\x01" + b("N"), 0}}, "", `TIT2 can be "N" or "一", using "N"`},
+		{"unclear link", 3, []frame{{never, "WXXX", "\x01" + b("Nÿ!ÿ") + "\x00\x00http://example.com/a b", 0}}, "", `WXXX can be "Nÿ!ÿ" or "一Ａÿh瑴瀺⼯數慭灬攮捯洯愠戀", using "Nÿ!ÿ"`},
+		{"cover without encoding", 4, []frame{{never, "APIC", cover("image/png", "N一Nÿ", png), 0}}, "", ""},
+		{"unclear attached file", 4, []frame{{spec, "GEOB", "\x01a/b\x00" + b("一人") + "\x00\x00" + b("þｈ") + "\x00\x00data", 0}}, "", `GEOB can be "一人\nþｈ" or "一人", using "一人\nþｈ", so please check the attached file, too`},
+		{"unclear chords", 4, []frame{{never, "SYLT", "\x00eng\x02\x06\x00C\x00\x00\x00\xff\x00G\x00\x00\x01\x11\x70", 0}}, "", `SYLT can be "[01:05.280]C" or "[01:05.351]C", using "[01:05.280]C"`},
+		{"unclear lyrics in the wrong order", 4, []frame{{spec, "SYLT", "\x00eng\x02\x01\x00L'Ha\xff\x00\x00\x00\x01\x00Two\x00\x00\x00\x02\x00One\x00\x00\x00\x01\x50", 0}}, "", `SYLT can be "[00:00.256]L'Haÿ" or "[00:00.001]L'Haÿ", using "[00:00.256]L'Haÿ"`},
 	}
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			data, other := tt.data, tt.other
-			if tt.low != never {
-				data, other = unsyncLike(tt.low, data), unsyncLike(tt.low, other)
+		t.Run(fmt.Sprintf("%s v2.%d", tt.name, tt.version), func(t *testing.T) {
+			body, want := "", ""
+			for i, f := range tt.frames {
+				data, kept, length := f.data, f.data, ""
+				if f.format == 0x01 {
+					length = "\x00\x00\x00" + string([]byte{byte(len(data))})
+				}
+				if i == 0 && tt.want != "" {
+					kept = tt.want
+				}
+				if f.low != never && tt.version == 4 {
+					data = unsyncLike(f.low, data)
+				}
+				body += string(appendFrame(nil, tt.version, []byte(f.id), 0, f.format, []byte(length+data)))
+				want += string(appendFrame(nil, tt.version, []byte(f.id), 0, f.format&^frameFlagUnsync, []byte(length+kept)))
 			}
-			want := testFrame(4, tt.id, tt.data) + testFrame(4, "TPE1", tt.other)
-			checkUnsync(t, makeTag(4, tagFlagUnsync, testFrame(4, tt.id, data)+testFrame(4, "TPE1", other))+testAudio, want, tt.wantStderr)
+			if low := tt.frames[0].low; low != never && tt.version == 3 {
+				body = unsyncLike(low, body)
+			}
+			stderr := ""
+			if tt.wantStderr != "" {
+				stderr = "Warning: " + tt.wantStderr + "\n"
+			}
+			checkUnsync(t, makeTag(tt.version, tagFlagUnsync, body+strings.Repeat("\x00", 40))+testAudio, want, stderr)
 		})
 	}
 }
 
-func TestFrameText(t *testing.T) {
+func TestReadFrameTexts(t *testing.T) {
 	hi, png := utf16BE("Hi"), "\x89PNG"
 	tests := []struct {
 		name, id, data string
 		wantText       string
-		want           string // "valid", "damaged" or "invalid"
+		want           textState
 	}{
-		{"several texts", "TIT2", "\x01" + hi + "\x00\x00" + hi + "\x00\x00", "Hi\nHi", "valid"},
-		{"BOM only on the first text", "TIT2", "\x01" + hi + "\x00\x00\x00H", "Hi\nH", "valid"},
-		{"no BOM", "TIT2", "\x01H\x00i\x00", "Hi", "invalid"},
-		{"no BOM after an empty text", "TIT2", "\x01\xfe\xff\x00\x00H\x00", "\nH", "invalid"},
-		{"BOM one byte too early", "TIT2", "\x02\x00\xfe\xff\x48", "þｈ", "invalid"},
-		{"half a character", "TIT2", "\x01" + hi + "\x00", "Hi", "damaged"},
-		{"half a surrogate pair", "TIT2", "\x01" + hi + "\xd8\x3c", "Hi\uFFFD", "damaged"},
-		{"invalid UTF-8", "TIT2", "\x03caf\xe9", "caf\xe9", "damaged"},
-		{"comment with zeros at the end", "COMM", "\x03eng\x00Text\x00\x00", "\nText", "valid"},
-		{"comment with a third text", "COMM", "\x03eng\x00Text\x00More", "\nText", "invalid"},
-		{"comment without a description", "COMM", "\x03engText", "Text", "invalid"},
-		{"comment that is too short", "COMM", "\x03en", "", "invalid"},
-		{"link", "WXXX", "\x01" + hi + "\x00\x00http://example.com\x00", "Hi", "valid"},
-		{"link with other data", "WXXX", "\x01" + hi + "\x00\x00i\x00\x00http://example.com", "Hi", "invalid"},
-		{"cover", "APIC", "\x01image/png\x00\x03" + hi + "\x00\x00" + png, "Hi", "valid"},
-		{"cover with other data", "APIC", "\x01image/png\x00\x03" + hi + "\x00\x00\x00" + png, "Hi", "invalid"},
-		{"lyrics", "SYLT", "\x03eng\x02\x01\x00One\x00\x00\x00\x00\x01Two\x00\x00\x00\x00\x02", "\n[00:00.001]One\n[00:00.002]Two", "valid"},
-		{"lyrics in the wrong order", "SYLT", "\x03eng\x02\x01\x00One\x00\x00\x00\x00\x02Two\x00\x00\x00\x00\x01", "\n[00:00.002]One\n[00:00.001]Two", "invalid"},
-		{"unknown encoding", "TIT2", "\x04Hi", "", "invalid"},
-		{"frame without a text", "PRIV", "\x03Hi", "", "invalid"},
+		{"several texts", "TIT2", "\x01" + hi + "\x00\x00" + hi + "\x00\x00", "Hi\nHi", textValid},
+		{"BOM only on the first text", "TIT2", "\x01" + hi + "\x00\x00\x00H", "Hi\nH", textValid},
+		{"no BOM", "TIT2", "\x01H\x00i\x00", "Hi", textImpossible},
+		{"no BOM after an empty text", "TIT2", "\x01\xfe\xff\x00\x00H\x00", "\nH", textImpossible},
+		{"BOM one byte too early", "TIT2", "\x02\x00\xfe\xff\x48", "þｈ", textDoubtful},
+		{"character that does not exist", "TIT2", "\x02\xff\x00", "\uFF00", textImpossible},
+		{"stray zero", "TIT2", "\x01" + hi + "\x00", "Hi", textStrayZero},
+		{"half a character", "TIT2", "\x01" + hi + "N", "Hi", textDoubtful},
+		{"half a surrogate pair", "TIT2", "\x01" + hi + "\xd8\x3c", "Hi\uFFFD", textDoubtful},
+		{"invalid UTF-8", "TIT2", "\x03caf\xe9", "caf\xe9", textDoubtful},
+		{"comment with zeros at the end", "COMM", "\x03eng\x00Text\x00\x00", "\nText", textValid},
+		{"comment with a stray zero", "COMM", "\x02eng\x00\x00\x00T\x00\x00\x00", "\nT", textStrayZero},
+		{"comment with a third text", "COMM", "\x03eng\x00Text\x00More", "\nText", textImpossible},
+		{"comment without a description", "COMM", "\x03engText", "Text", textImpossible},
+		{"comment that is too short", "COMM", "\x03en", "", textImpossible},
+		{"link", "WXXX", "\x01" + hi + "\x00\x00http://example.com\x00", "Hi", textValid},
+		{"link with other data", "WXXX", "\x01" + hi + "\x00\x00i\x00\x00http://example.com", "Hi", textImpossible},
+		{"cover", "APIC", "\x01image/png\x00\x03" + hi + "\x00\x00" + png, "Hi", textValid},
+		{"attached file", "GEOB", "\x03a/b\x00name\x00Hi\x00data", "name\nHi", textValid},
+		{"attached file without a description", "GEOB", "\x03a/b\x00name\x00Hi", "name\nHi", textImpossible},
+		{"lyrics", "SYLT", "\x03eng\x02\x01\x00One\x00\x00\x00\x00\x02Two\x00\x00\x00\x00\x01", "\n[00:00.002]One\n[00:00.001]Two", textValid},
+		{"chords with times in MPEG frames", "SYLT", "\x03eng\x01\x06\x00C\x00\x00\x00\x00\x01", "\n[00:00.001]C", textValid},
+		{"lyrics with a stray zero", "SYLT", "\x03eng\x02\x01\x00One\x00\x00\x00\x00\x01\x00", "\n[00:00.001]One", textStrayZero},
+		{"lyrics that are cut off", "SYLT", "\x03eng\x02\x01\x00One\x00\x00\x00\x00\x01Tw", "\n[00:00.001]One", textDoubtful},
+		{"lyrics that are too short", "SYLT", "\x03eng\x02", "", textImpossible},
+		{"too many texts", "TIT2", "\x03" + strings.Repeat("a\x00", maxTexts+1), strings.Repeat("a\n", maxTexts-1) + "a", textImpossible},
+		{"too many lines", "SYLT", "\x03eng\x02\x01\x00" + strings.Repeat("a\x00\x00\x00\x00\x01", maxTexts+1), "\n" + strings.Repeat("[00:00.001]a\n", maxTexts-1) + "[00:00.001]a", textValid},
+		{"many zeros", "TIT2", "\x03a" + strings.Repeat("\x00", 1<<20), "a", textValid},
+		{"unknown encoding", "TIT2", "\x04Hi", "", textImpossible},
+		{"frame without a text", "PRIV", "\x03Hi", "", textImpossible},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			text, ok, halfChar := frameText([]byte(testFrame(4, tt.id, tt.data)), 4)
-			got := "invalid"
-			if ok {
-				got = "valid"
-			} else if halfChar {
-				got = "damaged"
-			}
-			if text != tt.wantText || got != tt.want {
-				t.Errorf("frameText() = %q, %s, want %q, %s", text, got, tt.wantText, tt.want)
+			got := readFrameTexts([]byte(testFrame(4, tt.id, tt.data)), 4)
+			if got.text != tt.wantText || got.state != tt.want {
+				t.Errorf("readFrameTexts() = %.99q, %d, want %.99q, %d", got.text, got.state, tt.wantText, tt.want)
 			}
 		})
 	}
 }
 
-func TestRead_WarnsAboutUnclearLyricsOnly(t *testing.T) {
+func TestUnclearLyrics(t *testing.T) {
+	const warning = "Warning: SYLT can be \"[00:01.000]ÿ愀｢\" or \"[00:01.000]ÿaÿb\", using \"[00:01.000]ÿ愀｢\"\n"
 	title := testFrame(4, "TIT2", "\x01"+unsyncLike(0x20, utf16BE("Ｂ倀")))
-	lyrics := testFrame(4, "SYLT", "\x02eng\x02\x01\x00\x00"+"\x00\xff\x00a\x00\xff\x00b\x00\x00"+"\x00\x00\x03\xe8")
-	mp3Path := writeTestMP3(t, makeTag(4, tagFlagUnsync, title+lyrics)+testAudio)
-	stdout, stderr, code := runCLI(t, mp3Path)
-	if want := "Warning: SYLT can be \"[00:01.000]ÿ愀｢\" or \"[00:01.000]ÿaÿb\", using \"[00:01.000]ÿ愀｢\"\n"; stderr != want {
-		t.Errorf("stderr = %q, want %q", stderr, want)
-	}
-	if stdout != "[00:01.000]ÿ愀｢\n" || code != 0 {
-		t.Errorf("stdout = %q, exit code = %d", stdout, code)
+	unclear := testFrame(4, "SYLT", "\x02eng\x02\x01\x00\x00"+"\x00\xff\x00a\x00\xff\x00b\x00\x00"+"\x00\x00\x03\xe8")
+	clearLyrics := testFrame(4, "SYLT", "\x03deu\x02\x01\x00Hallo\x00\x00\x00\x03\xe8")
+	mp3Path, lrcPath := writeTestInput(t, makeTag(4, tagFlagUnsync, title+unclear+clearLyrics)+testAudio)
+	const titleWarning = "Warning: TIT2 can be \"Ｂ倀\" or \"ÿ\\\"倀\", using \"Ｂ倀\"\n"
+	for _, tt := range []struct {
+		args       []string
+		wantStdout string
+		wantStderr string
+	}{
+		{[]string{"--lang", "eng", mp3Path}, "[00:01.000]ÿ愀｢\n", warning},
+		{[]string{"--lang", "deu", mp3Path}, "[00:01.000]Hallo\n", ""},
+		{[]string{"--list-languages", mp3Path}, "eng\ndeu\n", ""},
+		{[]string{"--logging", "warning", "--lang", "eng", mp3Path, lrcPath}, getOutputPath(mp3Path) + "\n", titleWarning}, // replaces the unclear lyrics
+		{[]string{"--logging", "warning", "--lang", "deu", mp3Path, lrcPath}, strings.Replace(getOutputPath(mp3Path), "sylt", "sylt-1", 1) + "\n", titleWarning + warning},
+	} {
+		stdout, stderr, code := runCLI(t, tt.args...)
+		if stdout != tt.wantStdout || stderr != tt.wantStderr || code != 0 {
+			t.Errorf("%q: exit code = %d, stdout = %q, stderr = %q, want 0, %q and %q", tt.args, code, stdout, stderr, tt.wantStdout, tt.wantStderr)
+		}
 	}
 }
 

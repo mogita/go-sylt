@@ -116,7 +116,7 @@ func parseTag(r io.Reader) (tag id3Tag, audio *bufio.Reader, err error) {
 		case err != nil: // only the stored data has valid frames
 			frames, err = plain, nil
 		default:
-			frames, unclear = chooseReadings(frames, []flaggedFrames{{0, len(frames), plain}}, version, false)
+			frames, unclear = chooseReadings(frames, []flaggedFrames{{0, len(frames), plain, false}}, version, map[bool]tagEvidence{})
 		}
 	} else {
 		frames, unclear, err = normalize(body)
@@ -215,7 +215,7 @@ func normalizeFrames(body []byte, version byte, unsync, truncated bool) (frames 
 	paddingStart := len(bytes.TrimRight(body, "\x00"))
 	knownFrame := -1
 	var flagged []flaggedFrames
-	plainTag := false
+	evidence := map[bool]tagEvidence{}
 	for pos := 0; pos < paddingStart; {
 		// Some readers, such as ffmpeg, still find a whole frame behind the padding, so that is not stray data.
 		if bytes.HasPrefix(body[pos:], blankHeader) && !plausibleFrame(bytes.TrimLeft(body[pos:], "\x00")) {
@@ -249,21 +249,24 @@ func normalizeFrames(body []byte, version byte, unsync, truncated bool) (frames 
 		data := body[pos-size : pos]
 		status, format := header[8], header[9]
 		if version == 4 && (unsync || format&frameFlagUnsync != 0) {
+			ownFlag := format&frameFlagUnsync != 0
 			// A data length indicator holds the decoded size, so it stays correct.
 			format &^= frameFlagUnsync
 			decoded, plain := removeUnsync(data)
-			plainTag = plainTag || plain
+			if plain {
+				evidence[ownFlag] = tagEvidence{plain: evidence[ownFlag].plain + 1}
+			}
 			if len(decoded) < len(data) {
 				start := len(frames)
 				frames = appendFrame(frames, version, header[:4], status, format, decoded)
-				flagged = append(flagged, flaggedFrames{start, len(frames), appendFrame(nil, version, header[:4], status, format, data)})
+				flagged = append(flagged, flaggedFrames{start, len(frames), appendFrame(nil, version, header[:4], status, format, data), ownFlag})
 				continue
 			}
 		}
 		frames = appendFrame(frames, version, header[:4], status, format, data)
 	}
 	if len(flagged) > 0 {
-		frames, unclear = chooseReadings(frames, flagged, version, plainTag)
+		frames, unclear = chooseReadings(frames, flagged, version, evidence)
 	}
 	return frames, unclear, err
 }
@@ -279,7 +282,10 @@ func countGoodText(frames []byte, version byte) int {
 			continue
 		}
 		entries, _, complete, err := readSYLTFrame(frame, version)
-		if err != nil || !complete {
+		if data, dataErr := frameData(frame, version); err != nil && dataErr == nil {
+			entries, complete = anyEntries(data)
+		}
+		if !complete {
 			continue
 		}
 		for i, entry := range entries {
@@ -308,7 +314,7 @@ func isPlainBigEndian(frame []byte, version byte) bool {
 		return false
 	}
 	// TagLib# also adds 0x00 before other characters. That makes the length of a single text odd. In other frames, a second Latin letter must follow.
-	if frame[0] == 'T' && !bytes.HasPrefix(frame, []byte("TXXX")) {
+	if id := string(frame[:4]); isTextFrame(id) || id == "USER" {
 		return len(text)%2 == 0
 	}
 	return len(text) > 4 && text[4] == 0

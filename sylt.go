@@ -339,9 +339,6 @@ func addLyrics(path string, src io.Reader, entries []LyricEntry, opts options) (
 	if err := checkAudio(inputName(path), tag, body); err != nil {
 		return nil, nil, err
 	}
-	for _, text := range tag.unclear {
-		opts.msg.warnUnclear(text)
-	}
 
 	// Build SYLT payload
 	var payload []byte
@@ -357,6 +354,11 @@ func addLyrics(path string, src io.Reader, entries []LyricEntry, opts options) (
 		data, _ := frameData(frame, tag.version) // removeLyrics only removes frames that can be read
 		if data[5] != contentTypeLyrics {
 			opts.msg.warn("a SYLT frame with other content than lyrics (type 0x%02x) is replaced, because a tag can only have one in language %s", data[5], opts.lang)
+		}
+	}
+	for _, text := range tag.unclear {
+		if bytes.Contains(tag.frames, text.frame) { // the new lyrics can replace it
+			opts.msg.warnUnclear(text)
 		}
 	}
 	newTag, err = tag.withSYLT(payload)
@@ -552,11 +554,11 @@ func noFrameError(mp3File string, unreadable bool) error {
 	return fmt.Errorf("%w in %s", errNoLyrics, inputName(mp3File))
 }
 
-// readSYLTFrames returns all SYLT frames in the MP3 file and the version of the tag, as far as it can read a damaged tag.
-func readSYLTFrames(mp3File string, msg *messages) (sylt [][]byte, version byte, err error) {
+// readSYLTFrames returns all SYLT frames in the MP3 file and the tag that they are from, as far as it can read a damaged tag.
+func readSYLTFrames(mp3File string, msg *messages) (sylt [][]byte, tag id3Tag, err error) {
 	f, err := openInput("MP3 file", mp3File)
 	if err != nil {
-		return nil, 0, err
+		return nil, tag, err
 	}
 	defer func() { _ = f.Close() }()
 	warnInterrupted(mp3File, msg)
@@ -564,7 +566,7 @@ func readSYLTFrames(mp3File string, msg *messages) (sylt [][]byte, version byte,
 	tag, audio, damage := parseTag(f)
 	if damage == nil {
 		if err := checkAudio(inputName(mp3File), tag, audio); err != nil {
-			return nil, 0, err
+			return nil, tag, err
 		}
 	}
 	for frame, rest := nextFrame(tag.frames, tag.version); frame != nil; frame, rest = nextFrame(rest, tag.version) {
@@ -573,20 +575,15 @@ func readSYLTFrames(mp3File string, msg *messages) (sylt [][]byte, version byte,
 		}
 	}
 	if len(sylt) == 0 && damage != nil {
-		return nil, 0, fmt.Errorf("failed to read ID3 tag: %v", damage)
+		return nil, tag, fmt.Errorf("failed to read ID3 tag: %v", damage)
 	}
 	if len(sylt) == 0 {
-		return nil, 0, noFrameError(mp3File, false)
-	}
-	for _, text := range tag.unclear {
-		if text.id == "SYLT" {
-			msg.warnUnclear(text)
-		}
+		return nil, tag, noFrameError(mp3File, false)
 	}
 	if damage != nil {
 		msg.leaveOut("the ID3 tag is damaged, so lyrics can be missing or wrong: %v", damage)
 	}
-	return sylt, tag.version, nil
+	return sylt, tag, nil
 }
 
 // readSYLTFrame is parseSYLT for a whole frame from readSYLTFrames.

@@ -13,11 +13,12 @@ type lyrics struct {
 	timedByWord bool // the song has a time for each word or syllable
 	described   bool // the frame has a description, or cannot be replaced by writing
 	frames      int  // number of SYLT frames in this language, of which only one is used
+	unclear     *unclearText
 }
 
 // findLyrics returns the lyrics of an MP3 file by language, with the languages in their original order, and only reports other languages as missing if lang is empty.
 func findLyrics(mp3File, lang string, msg *messages) (langs []string, found map[string]lyrics, err error) {
-	frames, version, err := readSYLTFrames(mp3File, msg)
+	frames, tag, err := readSYLTFrames(mp3File, msg)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -25,7 +26,7 @@ func findLyrics(mp3File, lang string, msg *messages) (langs []string, found map[
 	found = map[string]lyrics{}
 	unreadable := false
 	for i, frame := range frames {
-		lines, rawLang, joined, complete, err := readLines(frame, version)
+		lines, rawLang, joined, complete, err := readLines(frame, tag.version)
 		frameLang := frameLanguage(rawLang)
 		wanted := lang == "" || frameLang == lang || rawLang == "" // an unreadable frame can have any language
 		if err != nil {
@@ -45,9 +46,9 @@ func findLyrics(mp3File, lang string, msg *messages) (langs []string, found map[
 			langs = append(langs, frameLang)
 		}
 		// Writing replaces the frame without a description, so that one comes first, then the newest.
-		described := !isLyricsFrame(frame, version, "SYLT", frameLang)
+		described := !isLyricsFrame(frame, tag.version, "SYLT", frameLang)
 		if song.frames == 0 || song.described || !described {
-			song.lines, song.timedByWord, song.described = lines, joined, described
+			song.lines, song.timedByWord, song.described, song.unclear = lines, joined, described, tag.unclearIn(frame)
 		}
 		song.frames++
 		found[frameLang] = song
@@ -77,6 +78,9 @@ func readLRC(mp3File, lang string, msg *messages) (string, error) {
 	song := found[lang]
 	if song.frames > 1 {
 		msg.leaveOut("the MP3 file has %d SYLT frames in language %s, but only one can be printed", song.frames, lang)
+	}
+	if song.unclear != nil {
+		msg.warnUnclear(*song.unclear)
 	}
 	if song.timedByWord {
 		msg.warn("the lyrics are timed by word, but LRC keeps only the start time of each line")
@@ -144,11 +148,15 @@ func cleanEntries(entries []LyricEntry) (lines []LyricEntry, joined bool) {
 func formatLRC(entries []LyricEntry) (lrc string, changed int) {
 	var b strings.Builder
 	for _, entry := range entries {
-		line := fmt.Sprintf("[%02d:%02d.%03d]%s\n", entry.Ms/60000, entry.Ms/1000%60, entry.Ms%1000, strings.ToValidUTF8(entry.Text, "\uFFFD"))
+		line := entry.lrcTime() + strings.ToValidUTF8(entry.Text, "\uFFFD") + "\n"
 		b.WriteString(line)
 		if parsed := parseLRC([]string{line}, func(int) {}); !slices.Equal(parsed, []LyricEntry{entry}) {
 			changed++
 		}
 	}
 	return b.String(), changed
+}
+
+func (e LyricEntry) lrcTime() string {
+	return fmt.Sprintf("[%02d:%02d.%03d]", e.Ms/60000, e.Ms/1000%60, e.Ms%1000)
 }

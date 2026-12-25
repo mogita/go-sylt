@@ -38,7 +38,7 @@ Typical usage:
 | Add lyrics to a copy of each song in a folder | `go-sylt Album` | unchanged |
 | The same with subfolders, without a question | `go-sylt -r -y Music` | unchanged |
 
-`go-sylt` does as much as it can, and it never guesses silently:
+`go-sylt` does as much as it can, and it never guesses:
 
 - **If the command is unclear**, it stops with exit code 1 before it writes anything.
 - **If a part cannot be processed**, it leaves out that part, does the rest, reports it on stderr and ends with exit code 4.
@@ -201,13 +201,13 @@ stdout contains only results: lyrics, paths or the MP3. All messages go to stder
 
 The question before a folder run always appears on stderr, whatever the level.
 
-Some programs mark a tag as encoded (unsynchronised) without encoding it, so a few texts are valid in two readings. `go-sylt` then prints one line with both readings and the one it uses:
+Some programs mark a tag as encoded (unsynchronised) without encoding it, so a few texts can be read in two ways. If the rest of the tag does not settle it, `go-sylt` prints one line with both readings and the one it uses:
 
 ```
 Warning: TIT2 can be "N" or "一", using "N"
 ```
 
-Check the new file, and correct the text with a tag editor if needed. To check before the song itself changes, write to a new file first. Reading prints the line only if it is about the lyrics.
+Check the new file, and correct the text with a tag editor if needed. To check before the song itself changes, write to a new file first. Reading prints the line only for the lyrics that it prints.
 
 ### Exit codes
 
