@@ -95,7 +95,7 @@ go-sylt [-r] [-y] [--max-depth <n>] [--parallel <n>] [--lang <code>] [-o <folder
 | Files written | One copy per song that has lyrics. The original songs never change |
 | Options | All except `--list-languages` |
 
-1. **Match:** `song.mp3` gets the lyrics from `song.lrc`, `song.srt` or `song.vtt` in the same folder. The extensions can be in upper or lower case.
+1. **Match:** `song.mp3` gets the lyrics from `song.lrc`, `song.srt` or `song.vtt` in the same folder. The extension of the lyrics must be all lower or all upper case, such as `.lrc` or `.LRC`. Others, such as `.Lrc`, only work on file systems that ignore case, as on macOS and Windows.
 2. **Ask:** `go-sylt` counts the matches and asks before it writes. Enter means no, and the exit code is then 1. `--yes` skips the question.
 3. **Write:** if a song fails, the others are still written, and the exit code is 4. If no song can be written, it is 1.
 
@@ -110,8 +110,9 @@ Add lyrics to 214 songs in Album? This writes 214 new files (about 1.7 GB). [y/N
 | The song name ends in ` - sylt` or ` - sylt-<number>` | Skipped, because it is the result of an earlier run |
 | No song has a lyrics file | No question, exit code 3 |
 | The folder contains links to other folders | Not followed |
-| `-r` finds subfolders below the default depth | Left out, exit code 4 |
-| The same folder is processed again | Writes new copies with the next free number. The question says how many songs already have a copy |
+| `-r` finds subfolders below the default depth | Left out, exit code 4. If there are no lyrics in the other folders, it is 1 |
+| stdout cannot be written | The run stops after the songs that are in progress, exit code 4 |
+| The same folder is processed again | Writes new copies with the next free number. The question says how many songs already have a first copy, such as `song - sylt.mp3` |
 
 To repeat only the songs that failed, write to them one by one. The errors name them.
 
@@ -206,8 +207,9 @@ The question before a folder run always appears on stderr, whatever the level.
 | --- | --- |
 | 0 | Success. The result is complete |
 | 1 | Error or wrong usage. There is no usable result. This includes answering the question with no |
-| 3 | No lyrics found: none in the song, in the lyrics file or in the language from `--lang`, or no song in the folder has a lyrics file. If something cannot be read, the code is 1 instead, because the lyrics can be there |
-| 4 | Incomplete. There is a result, but something is missing: lyrics that cannot be read, other lyrics in the same language, songs in a folder that failed, or subfolders below the default depth |
+| 3 | No lyrics found: none in the song, in the lyrics file or in the language from `--lang`, or no song in the folder has a lyrics file. If something cannot be read or is left out, the code is 1 instead, because the lyrics can be there |
+| 4 | Incomplete. There is a result, but something is missing: lyrics that cannot be read, other lyrics in the same language, songs in a folder that failed, subfolders below the default depth, or the path of a new file, because stdout cannot be written |
+| 141 | Stopped, because the reader of a pipe closed it, as in `go-sylt -y Album \| head -1`. No half-written song stays behind |
 | 129, 130, 143 | Stopped by a closed terminal, Ctrl-C or a termination signal. No half-written song stays behind, and a shell loop around `go-sylt` stops too |
 
 ### Invalid combinations

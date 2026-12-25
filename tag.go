@@ -134,7 +134,7 @@ func (t id3Tag) withSYLT(payload []byte) ([]byte, error) {
 	return append(out, make([]byte, id3PaddingBytes)...), nil
 }
 
-// removeLyrics removes the frames with the given id, "SYLT" or "USLT", that have the same language and no descriptor, and returns them. A tag may hold only one such frame.
+// removeLyrics removes and returns the frames with the given id, "SYLT" or "USLT", that have the same language and no descriptor, of which a tag may hold only one.
 func (t *id3Tag) removeLyrics(id, lang string) (removed [][]byte) {
 	var frames []byte
 	for frame, rest := nextFrame(t.frames, t.version); frame != nil; frame, rest = nextFrame(rest, t.version) {

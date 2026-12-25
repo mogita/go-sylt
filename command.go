@@ -51,9 +51,12 @@ func (o *option) Set(value string) error {
 
 // command is a parsed command line.
 type command struct {
-	paths                                   []string
-	lang, output, logging                   option
-	listLanguages, plainText, version, help option
+	paths []string
+
+	// options with a value
+	lang, output, logging, maxDepth, parallel option
+	// options without one
+	listLanguages, plainText, recursive, yes, help, version option
 }
 
 // parseCommand reads the arguments, where options can stand anywhere before "--".
@@ -64,7 +67,9 @@ func parseCommand(args []string) (*command, error) {
 		_, err := parseLogLevel(name)
 		return name, err
 	}
-	for _, o := range []*option{&c.listLanguages, &c.plainText, &c.version, &c.help} {
+	c.maxDepth.check = numberFrom(1, 0)
+	c.parallel.check = numberFrom(1, maxParallel)
+	for _, o := range []*option{&c.listLanguages, &c.plainText, &c.recursive, &c.yes, &c.help, &c.version} {
 		o.toggle = true
 	}
 
@@ -73,6 +78,7 @@ func parseCommand(args []string) (*command, error) {
 	for name, o := range map[string]*option{
 		"lang": &c.lang, "o": &c.output, "output": &c.output, "logging": &c.logging,
 		"list-languages": &c.listLanguages, "with-plain-text": &c.plainText,
+		"r": &c.recursive, "recursive": &c.recursive, "max-depth": &c.maxDepth, "parallel": &c.parallel, "y": &c.yes, "yes": &c.yes,
 		"version": &c.version, "h": &c.help, "help": &c.help,
 	} {
 		flags.Var(o, name, "")
@@ -95,7 +101,21 @@ func parseCommand(args []string) (*command, error) {
 	}
 }
 
-var longOptionRegex = regexp.MustCompile(`(: |flag |for )-([a-z][a-z-]+)`)
+// numberFrom returns a check for a whole number, without an upper limit if high is 0.
+func numberFrom(low, high int) func(string) (string, error) {
+	return func(value string) (string, error) {
+		n, err := strconv.Atoi(value)
+		if high == 0 && (err != nil || n < low) {
+			return "", fmt.Errorf("must be a number of at least %d", low)
+		}
+		if err != nil || n < low || high > 0 && n > high {
+			return "", fmt.Errorf("must be a number from %d to %d", low, high)
+		}
+		return strconv.Itoa(n), nil
+	}
+}
+
+var longOptionRegex = regexp.MustCompile(`(: |flag |for )-([a-z][a-z-]{2,})`)
 
 // optionError rewrites an error of the flag package, which always names options with a single hyphen.
 func optionError(err error) error {
@@ -142,6 +162,13 @@ func (c *command) validate() error {
 		return errors.New("--list-languages only works with one MP3 file")
 	case c.listLanguages.on() && c.lang.set:
 		return errors.New("--list-languages and --lang cannot be used together")
+	case !folder && (c.recursive.on() || c.maxDepth.set || c.parallel.set || c.yes.on()):
+		if _, err := os.Stat(c.paths[0]); c.paths[0] != stdio && errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("folder not found: %s", c.paths[0])
+		}
+		return errors.New("-r, --max-depth, --parallel and --yes only work with a folder")
+	case c.maxDepth.set && !c.recursive.on():
+		return errors.New("--max-depth needs -r")
 	case reading && c.output.set:
 		return errors.New("-o only applies to writing, use > to save the lyrics")
 	case reading && c.plainText.on():

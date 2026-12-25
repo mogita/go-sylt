@@ -357,13 +357,30 @@ func TestCheckUnchanged(t *testing.T) {
 		if err := checkUnchanged(path, before); err != nil {
 			t.Errorf("%s: error before the change: %v", name, err)
 		}
-		time.Sleep(20 * time.Millisecond) // longer than the steps of the clock that the file system uses
+		waitForClock(t, before.ModTime())
 		if err := change(before); err != nil {
 			t.Fatal(err)
 		}
 		if err := checkUnchanged(path, before); err == nil {
 			t.Errorf("%s: no error after the change", name)
 		}
+	}
+}
+
+// waitForClock waits until the file system gives new files a later time, because its clock can have large steps.
+func waitForClock(t *testing.T, last time.Time) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "clock")
+	for {
+		writeTestFile(t, path, "")
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.ModTime().After(last) {
+			return
+		}
+		time.Sleep(time.Millisecond)
 	}
 }
 

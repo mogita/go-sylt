@@ -187,9 +187,7 @@ func parseLRC(lines []string, leftOut func(line int)) []LyricEntry {
 	return entries
 }
 
-// lrcMilliseconds converts the digits of an LRC timestamp to milliseconds.
-// A positive offset makes lyrics appear sooner. The result is clamped at 0;
-// ok is false if it does not fit in a uint32 or has more than 59 seconds.
+// lrcMilliseconds converts the digits of an LRC timestamp to milliseconds minus the offset, but not below 0, and ok is false if there are more than 59 seconds or the result does not fit in a uint32.
 func lrcMilliseconds(minutes, seconds, fraction string, offset int64) (ms uint32, ok bool) {
 	m, err := strconv.ParseInt(minutes, 10, 32)
 	if err != nil {
@@ -277,6 +275,7 @@ type options struct {
 	lang      string
 	plainText bool
 	output    string // see writeSong
+	folder    string // for a new file instead of output, created if it is missing
 	msg       *messages
 }
 
@@ -290,14 +289,17 @@ func processFiles(mp3File, lyricsFile string, opts options) error {
 	if err != nil {
 		return err
 	}
-	opts.msg.info("added %d lines in language %s", len(entries), opts.lang)
+	opts.msg.info("added %s in language %s", plural(len(entries), "line"), opts.lang)
 	if path == stdio {
 		return nil
 	}
 	if strings.HasPrefix(path, "-") {
 		path = "./" + path // so that other commands do not take it for an option
 	}
-	return opts.msg.result(path)
+	if err := opts.msg.result(path); err != nil {
+		opts.msg.leaveOut("%s is complete, but its path cannot be printed: %v", path, err)
+	}
+	return nil
 }
 
 func readLyricsFile(path string, msg *messages) ([]LyricEntry, error) {

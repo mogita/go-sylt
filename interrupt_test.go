@@ -5,6 +5,8 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -15,8 +17,8 @@ import (
 
 // The song comes from a pipe that never ends, so the signal always arrives during the write.
 func TestInterrupt_RemovesUnfinishedFile(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows cannot send a signal to one process")
+	if runtime.GOOS == "windows" || signal.Ignored(os.Interrupt) {
+		t.Skip("Windows cannot send a signal to one process, and a background job of a shell ignores it")
 	}
 	for _, tt := range []struct {
 		signal os.Signal
@@ -54,6 +56,50 @@ func TestInterrupt_RemovesUnfinishedFile(t *testing.T) {
 			t.Errorf("-o %q: the command ended with %q, want %q", tt.output, state, tt.want)
 		}
 		checkDir(t, dir)
+	}
+}
+
+// Several runs are needed, because the signal and the failed write arrive at the same time.
+func TestClosedPipe(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no SIGPIPE")
+	}
+	mp3Path, _ := writeTestInput(t, makeTag(4, 0, testSYLTFrame+"\x01")+testAudio) // reading it prints an error and the lyrics
+	for run := 0; run < 40; run++ {
+		reader, writer, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = reader.Close()
+		cmd := cliCommand("--logging", "error", mp3Path)
+		name := "stdout"
+		if cmd.Stdout = writer; run%2 == 1 {
+			name, cmd.Stdout, cmd.Stderr = "stderr", nil, writer
+		}
+		_ = cmd.Run() // the exit code is checked below
+		_ = writer.Close()
+		if code := cmd.ProcessState.ExitCode(); code != 128+int(syscall.SIGPIPE) {
+			t.Errorf("%s is closed: the command ended with %v, want exit code 141", name, cmd.ProcessState)
+		}
+	}
+}
+
+func TestClosedStandardFiles(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the test needs a shell that can close files")
+	}
+	mp3Path, lrcPath := writeTestInput(t, testAudio)
+	want := outputPathResult(t, mp3Path, lrcPath)
+	for _, closed := range []string{">&-", "2>&-", ">&- 2>&-", "<&- >&- 2>&-"} {
+		output := filepath.Join(t.TempDir(), "new.mp3")
+		command := cliCommand("--lang", "eng", "-o", output, mp3Path, lrcPath)
+		cmd := exec.Command("sh", append([]string{"-c", `exec "$0" "$@" ` + closed}, command.Args...)...)
+		cmd.Env = command.Env
+		if err := cmd.Run(); err != nil {
+			t.Errorf("%s: %v", closed, err)
+			continue
+		}
+		checkContent(t, output, want)
 	}
 }
 

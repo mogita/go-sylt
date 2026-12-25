@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"os/signal"
@@ -18,10 +19,10 @@ var unfinished = struct {
 
 var interrupted atomic.Bool
 
-// handleSignals removes the unfinished files after Ctrl-C or a termination signal, then lets the signal end the program, because an exit code would not stop a shell loop.
+// handleSignals removes the unfinished files after Ctrl-C, a termination signal or a closed pipe, then lets the signal end the program, because an exit code would not stop a shell loop.
 func handleSignals() {
 	signals := make(chan os.Signal, 1)
-	for _, s := range []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP} {
+	for _, s := range []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGPIPE} {
 		if !signal.Ignored(s) {
 			signal.Notify(signals, s)
 		}
@@ -35,12 +36,23 @@ func handleSignals() {
 			_ = os.Remove(f.Name())
 		}
 		signal.Reset(s)
-		// Linux ignores the signal for process 1, as in a container, and Windows cannot send it.
-		if p, err := os.FindProcess(os.Getpid()); err == nil && p.Pid != 1 && p.Signal(s) == nil {
+		// Go ignores SIGPIPE from a process, Linux ignores any signal for process 1, as in a container, and Windows cannot send them.
+		if p, err := os.FindProcess(os.Getpid()); err == nil && s != syscall.SIGPIPE && p.Pid != 1 && p.Signal(s) == nil {
 			time.Sleep(time.Second)
 		}
 		os.Exit(128 + int(s.(syscall.Signal)))
 	}()
+}
+
+// pipeWriter is a file that can be a pipe, where handleSignals ends the program after the reader has closed it.
+type pipeWriter struct{ file *os.File }
+
+func (w pipeWriter) Write(data []byte) (int, error) {
+	n, err := w.file.Write(data)
+	if errors.Is(err, syscall.EPIPE) && !signal.Ignored(syscall.SIGPIPE) {
+		select {}
+	}
+	return n, err
 }
 
 // exit ends the program, unless a signal is already doing that.

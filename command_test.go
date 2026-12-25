@@ -81,6 +81,16 @@ func TestInvalidCommands(t *testing.T) {
 		{"--list-languages and --lang", []string{"--list-languages", "--lang", "eng", mp3Path}},
 		{"--list-languages only works", []string{"--list-languages", mp3Path, lrcPath}},
 		{"--list-languages only works", []string{"--list-languages", folder}},
+		{"only work with a folder", []string{"-r", mp3Path}},
+		{"only work with a folder", []string{"--parallel", "2", mp3Path, lrcPath}},
+		{"only work with a folder", []string{"--yes", mp3Path, lrcPath}},
+		{"only work with a folder", []string{"--max-depth", "2", "-"}},
+		{"folder not found: " + filepath.Join(dir, "Tagged"), []string{"-r", filepath.Join(dir, "Tagged")}},
+		{"--max-depth needs -r", []string{"--max-depth", "2", folder}},
+		{"option --max-depth: must be a number of at least 1", []string{"-r", "--max-depth", "0", folder}},
+		{"option --parallel: must be a number from 1 to 64", []string{"--parallel", "65", folder}},
+		{"option --parallel: must be a number from 1 to 64", []string{"--parallel", "many", folder}},
+		{"unknown option: -ry", []string{"-ry", folder}},
 		{"-o only applies to writing", []string{"-o", filepath.Join(dir, "new.mp3"), mp3Path}},
 		{"--with-plain-text only applies to writing", []string{"--with-plain-text", mp3Path}},
 		{"must be an existing folder", []string{"-o", filepath.Join(dir, "new.mp3"), folder}},
@@ -127,6 +137,18 @@ func TestOutputWithoutPermission(t *testing.T) {
 	want := "Error: the output exists, but cannot be read: open " + locked + ": permission denied\n" + helpHint + "\n"
 	if _, stderr, code := runCLI(t, "-o", locked, mp3Path, lrcPath); stderr != want || code != exitError {
 		t.Errorf("stderr = %q, exit code = %d, want %q", stderr, code, want)
+	}
+}
+
+func TestHyphenIsNeverAFolder(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "-"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := cliCommand("-")
+	cmd.Dir, cmd.Stdin = dir, strings.NewReader(makeTag(4, 0, testSYLTFrame)+testAudio)
+	if out, err := cmd.CombinedOutput(); err != nil || string(out) != "[00:01.000]Hello\n" {
+		t.Errorf("got %q, %v", out, err)
 	}
 }
 

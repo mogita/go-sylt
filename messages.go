@@ -41,6 +41,7 @@ type messages struct {
 	level          int
 	song           string // the song in a folder that the messages are about
 	incomplete     bool   // something is missing in the result
+	stdoutFailed   bool   // a result could not be written
 }
 
 // result writes one line to stdout.
@@ -49,6 +50,7 @@ func (m *messages) result(line string) error {
 		return nil
 	}
 	_, err := io.WriteString(m.stdout, line+"\n")
+	m.stdoutFailed = m.stdoutFailed || err != nil
 	return err
 }
 

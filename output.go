@@ -20,7 +20,7 @@ import (
 //   - any other file: the file is replaced
 func writeSong(mp3File string, entries []LyricEntry, opts options) (path string, err error) {
 	output := opts.output
-	toFolder := output == "" || isFolder(output)
+	toFolder := opts.folder != "" || output == "" || isFolder(output)
 	if !toFolder && output != stdio && sameFile(mp3File, output) {
 		return output, updateInPlace(output, entries, opts)
 	}
@@ -48,7 +48,13 @@ func writeSong(mp3File string, entries []LyricEntry, opts options) (path string,
 	}
 
 	folder := output
-	if folder == "" {
+	switch {
+	case opts.folder != "":
+		folder = opts.folder
+		if err := os.MkdirAll(folder, 0777); err != nil {
+			return "", err
+		}
+	case folder == "":
 		folder = filepath.Dir(mp3File)
 	}
 	// The empty file keeps the name free from other runs until the complete one replaces it.

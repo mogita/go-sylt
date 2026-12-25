@@ -162,8 +162,8 @@ func TestUSLT_CommandLine(t *testing.T) {
 		wantStderr string
 		wantCode   int
 	}{
-		{[]string{mp3Path, lrcPath}, getOutputPath(mp3Path) + "\n", "added 1 lines in language und\n", 0},
-		{[]string{"--lang", "eng", "--with-plain-text", mp3Path, lrcPath}, strings.Replace(getOutputPath(mp3Path), "sylt.", "sylt-1.", 1) + "\n", "added 1 lines in language eng\n", 0},
+		{[]string{mp3Path, lrcPath}, getOutputPath(mp3Path) + "\n", "added 1 line in language und\n", 0},
+		{[]string{"--lang", "eng", "--with-plain-text", mp3Path, lrcPath}, strings.Replace(getOutputPath(mp3Path), "sylt.", "sylt-1.", 1) + "\n", "added 1 line in language eng\n", 0},
 	} {
 		stdout, stderr, code := runCLI(t, tt.args...)
 		if stdout != tt.wantStdout || stderr != tt.wantStderr || code != tt.wantCode {

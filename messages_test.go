@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -56,7 +57,7 @@ func TestMessages_ExitCode(t *testing.T) {
 	}
 }
 
-// A result that cannot be written is an error, as on a full disk.
+// A result that cannot be written is an error, as on a full disk, but a new file is still a result.
 func TestCommandLine_StdoutFails(t *testing.T) {
 	mp3Path, lrcPath := writeTestInput(t, makeTag(4, 0, testSYLTFrame)+testAudio)
 	for _, args := range [][]string{{mp3Path}, {"--list-languages", mp3Path}, {"--version"}, {"--help"}, {mp3Path, lrcPath}, {"-o", "-", mp3Path, lrcPath}} {
@@ -68,8 +69,13 @@ func TestCommandLine_StdoutFails(t *testing.T) {
 		cmd.Stdout = readOnly
 		_ = cmd.Run() // the exit code is checked below
 		_ = readOnly.Close()
-		if code := cmd.ProcessState.ExitCode(); code != exitError {
-			t.Errorf("%q: exit code = %d, want %d", args, code, exitError)
+		want := exitError
+		if args[0] == mp3Path && len(args) == 2 {
+			want = exitIncomplete
+		}
+		if code := cmd.ProcessState.ExitCode(); code != want {
+			t.Errorf("%q: exit code = %d, want %d", args, code, want)
 		}
 	}
+	checkDir(t, filepath.Dir(mp3Path), "song - sylt.mp3", "song.lrc", "song.mp3")
 }

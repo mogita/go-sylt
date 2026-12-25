@@ -5,7 +5,9 @@ import (
 	"os"
 	"runtime"
 	"runtime/debug"
+	"strconv"
 	"strings"
+	"syscall"
 )
 
 // Build-time variable set via -ldflags
@@ -29,6 +31,11 @@ Options:
                      An existing MP3 file is overwritten.
   --with-plain-text  Also store the lyrics without times (USLT), for players
                      that ignore synced lyrics
+  -r, --recursive    Folder: include subfolders
+  --max-depth <n>    Folder: levels of subfolders for -r (default: 10)
+  --parallel <n>     Folder: songs to process at the same time, up to 64
+                     (default: 4, or fewer on a small CPU)
+  -y, --yes          Folder: write without asking
   --logging <level>  What to report on stderr: none, error, warning or info
                      (default: info)
   --version          Show the version
@@ -63,13 +70,28 @@ func buildVersion(info *debug.BuildInfo, ok bool) string {
 }
 
 func main() {
+	fillStandardFiles()
 	handleSignals()
 	exit(run(os.Args[1:]))
 }
 
+// fillStandardFiles opens the null device in place of closed standard files, because older Go versions give their numbers to the next files, and messages could then end up in a song.
+func fillStandardFiles() {
+	for {
+		fd, err := syscall.Open(os.DevNull, syscall.O_RDWR, 0)
+		if err != nil {
+			return
+		}
+		if fd > 2 {
+			_ = syscall.Close(fd)
+			return
+		}
+	}
+}
+
 // run does what the command line asks for and returns the exit code.
 func run(args []string) int {
-	msg := &messages{stdout: os.Stdout, stderr: os.Stderr, level: levelInfo}
+	msg := &messages{stdout: pipeWriter{os.Stdout}, stderr: pipeWriter{os.Stderr}, level: levelInfo}
 	currentVersion := buildVersion(debug.ReadBuildInfo())
 	help := fmt.Sprintf(helpText, currentVersion)
 	versionText := fmt.Sprintf("go-sylt version %s %s/%s", currentVersion, runtime.GOOS, runtime.GOARCH)
@@ -79,7 +101,7 @@ func run(args []string) int {
 	case wants(args, "--version"):
 		return msg.exitCode(msg.result(versionText))
 	case len(args) == 0:
-		fmt.Fprintln(os.Stderr, help)
+		_, _ = fmt.Fprintln(msg.stderr, help)
 		return exitError
 	}
 
@@ -120,7 +142,14 @@ func run(args []string) int {
 		opts.lang = c.lang.value
 	}
 	if c.folder() {
-		return msg.exitCode(processFolder(c.paths[0], opts))
+		folderOpts := folderOptions{recursive: c.recursive.on(), parallel: min(defaultParallel, runtime.NumCPU()), yes: c.yes.on()}
+		if c.maxDepth.set {
+			folderOpts.maxDepth, _ = strconv.Atoi(c.maxDepth.value) // the option has checked both numbers
+		}
+		if c.parallel.set {
+			folderOpts.parallel, _ = strconv.Atoi(c.parallel.value)
+		}
+		return msg.exitCode(processFolder(c.paths[0], folderOpts, opts))
 	}
 	return msg.exitCode(processFiles(c.paths[0], c.paths[1], opts))
 }
