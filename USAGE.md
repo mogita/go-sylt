@@ -243,7 +243,7 @@ The question before a folder run always appears on stderr, whatever the level.
 | SRT | `00:00:12,000 --> 00:00:15,000`, with a comma or a dot |
 | WebVTT | `WEBVTT` in the first line with text, or times without hours: `00:12.000 --> 00:15.000` |
 
-The first valid time in the file decides between the formats. End times and formatting tags such as `<i>` or `{\an8}` are left out. The LRC `[offset:]` tag is applied, and its other tags, such as `[ti:]`, are ignored. Background vocals, such as `[bg:<00:01.20>oh]`, are left out and reported.
+The first valid SRT or WebVTT time in the file decides the format. Without one, the file is LRC. End times and formatting tags such as `<i>` or `{\an8}` are left out. The LRC `[offset:]` tag is applied, and its other tags, such as `[ti:]`, are ignored. Background vocals, such as `[bg:<00:01.20>oh]`, are left out and reported.
 
 The same rule applies to all three formats: lyrics without a valid start time are left out, stderr names their line numbers, and the exit code is 4. This is also the case if `-o` overwrites the song itself. If nothing can be read, `go-sylt` writes nothing and exits with 1. An empty file counts as no lyrics, so the exit code is 3.
 
