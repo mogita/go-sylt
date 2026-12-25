@@ -733,7 +733,7 @@ func TestGetOutputPath(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.input, func(t *testing.T) {
 			got := getOutputPath(tt.input)
-			if got != tt.want {
+			if got != filepath.FromSlash(tt.want) {
 				t.Errorf("getOutputPath(%q) = %q, want %q", tt.input, got, tt.want)
 			}
 		})

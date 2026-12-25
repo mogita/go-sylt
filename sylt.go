@@ -399,7 +399,7 @@ func processFiles(mp3File, lyricsFile string, opts options) error {
 	if err != nil {
 		return fmt.Errorf("failed to open MP3 file: %v", err)
 	}
-	defer src.Close()
+	defer func() { _ = src.Close() }()
 
 	// Build the whole tag before touching the output path
 	newTag, audio, err := addLyrics(src, entries, opts)

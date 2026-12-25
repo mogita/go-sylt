@@ -35,8 +35,12 @@ func outputPathLink(t *testing.T, link func(string, string) error, target, path 
 	}
 }
 
-func outputPathFIFO(t *testing.T, path string) {
+// makePipe creates a named pipe, or skips the test on Windows, where the mkfifo of Git creates an ordinary file.
+func makePipe(t *testing.T, path string) {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no named pipes in folders")
+	}
 	if err := exec.Command("mkfifo", path).Run(); err != nil {
 		t.Skipf("mkfifo is not available: %v", err)
 	}
@@ -84,7 +88,11 @@ func TestOutputPath_Refused(t *testing.T) {
 		t.Fatal(err)
 	}
 	outputPathLink(t, os.Symlink, "missing", filepath.Join(dir, "link.mp3"))
-	outputPathFIFO(t, filepath.Join(dir, "pipe.mp3"))
+	if pipe := filepath.Join(dir, "pipe.mp3"); runtime.GOOS == "windows" {
+		writeTestFile(t, pipe, "")
+	} else {
+		makePipe(t, pipe)
+	}
 
 	for output, want := range map[string]string{
 		mp3Path:                                exists,
@@ -114,7 +122,7 @@ func TestOutputPath_PipeInput(t *testing.T) {
 	want := outputPathResult(t, mp3Path, lrcPath)
 	dir := t.TempDir()
 	pipe := filepath.Join(dir, "pipe.mp3")
-	outputPathFIFO(t, pipe)
+	makePipe(t, pipe)
 
 	if _, err := inPlaceTarget(filepath.Join(dir, "missing.mp3")); err == nil {
 		t.Error("in place: no error for a missing file")
