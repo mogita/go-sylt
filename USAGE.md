@@ -243,7 +243,7 @@ The question before a folder run always appears on stderr, whatever the level.
 | SRT | `00:00:12,000 --> 00:00:15,000`, with a comma or a dot |
 | WebVTT | The header `WEBVTT` in the first line with text, or times without hours: `00:12.000 --> 00:15.000` |
 
-If a file has more than one kind of time, and no `WEBVTT` header, the kind that is in more lines decides. In a tie, a valid SRT or WebVTT time wins. End times and formatting tags such as `<i>` or `{\an8}` are left out. The LRC `[offset:]` tag is applied, and its other tags, such as `[ti:]`, are ignored. Only background vocals, such as `[bg:<00:01.20>oh]`, are reported, because they are lyrics that are left out.
+Without a `WEBVTT` header, `go-sylt` counts the lines with a time in brackets and the lines with an SRT or WebVTT time, and the larger number decides whether the file is LRC. In a tie, a valid SRT or WebVTT time wins. Between SRT and WebVTT, the first valid time decides. End times and formatting tags such as `<i>` or `{\an8}` are left out. The LRC `[offset:]` tag is applied, and its other tags, such as `[ti:]`, are ignored. Only background vocals, such as `[bg:<00:01.20>oh]`, are reported, because they are lyrics that are left out.
 
 The same rule applies to all three formats: lyrics without a valid start time are left out, stderr names their line numbers, and the exit code is 4. If an SRT or WebVTT time is not valid, stderr names the line of the time. This is also the case if `-o` overwrites the song itself. If nothing can be read, `go-sylt` writes nothing and exits with 1. An empty file counts as no lyrics, so the exit code is 3.
 

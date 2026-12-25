@@ -92,7 +92,7 @@ var (
 	// Square brackets without a fraction, as in "at [12:30]", are lyric text.
 	lrcMarksRegex  = regexp.MustCompile(`\s*(?:(?:\[\d+:\d{1,2}[.:]\d{1,3}\]|<` + lrcTimestamp + `>)\s*)+`)
 	lrcOffsetRegex = regexp.MustCompile(`(?i)\[\s*offset\s*:([^\]]*)\]`)
-	lrcVocalsRegex = regexp.MustCompile(`(?i)\[\s*bg\s*:\s*[^\s\]]`)
+	lrcVocalsRegex = regexp.MustCompile(`(?i)(?:` + lineStart + `|\]\s*)\[\s*bg\s*:\s*[^\s\]]`)
 	// Tag values may contain one level of brackets, as in [ti:Song [Live]].
 	lrcMetadataRegex = regexp.MustCompile(lineStart + `(?:\[\s*[A-Za-z#]\w*\s*:(?:[^\[\]]|\[[^\[\]]*\])*\]\s*)+$`)
 )
@@ -122,7 +122,7 @@ func parseLRC(lines []string, leftOut func(line int)) []LyricEntry {
 	for i, line := range lines {
 		line = strings.TrimSpace(line)
 		// Unlike other tags, background vocals such as [bg:<00:01.20>oh] are lyrics.
-		if line == "" || lrcMetadataRegex.MatchString(line) && !lrcVocalsRegex.MatchString(lrcMarksRegex.ReplaceAllString(line, "")) {
+		if invisibleRegex.MatchString(line) || lrcMetadataRegex.MatchString(line) && !lrcVocalsRegex.MatchString(lrcMarksRegex.ReplaceAllString(line, "")) {
 			continue
 		}
 
