@@ -3,8 +3,10 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
+	"os"
 )
 
 // audioProbeSize is how much audio go-sylt reads to recognize a file.
@@ -49,6 +51,43 @@ func checkAudio(path string, tag id3Tag, audio *bufio.Reader) error {
 		return fmt.Errorf("not an MP3 file: %s", path)
 	}
 	return nil
+}
+
+// checkMP3 returns an error if the file at path is not an MP3 file. One with a damaged tag is accepted if the audio can be found.
+func checkMP3(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close() }()
+
+	r := bufio.NewReaderSize(f, audioProbeSize)
+	header, _ := r.Peek(id3HeaderSize) // a short file has no tag
+	size, tagErr := tagSize(header)
+	_, _ = r.Discard(size) // a damaged tag can be longer than the file
+	err = checkAudio(path, id3Tag{exists: size > 0}, r)
+	if err != nil && tagErr != nil {
+		return tagErr // the audio can be behind the part that was searched
+	}
+	return err
+}
+
+var errTagSize = errors.New("invalid ID3 tag size")
+
+// tagSize returns the size of the whole tag, or 0 if the header is not that of an ID3v2 tag, such as in a text that starts with "ID3".
+func tagSize(header []byte) (size int, err error) {
+	if len(header) < id3HeaderSize || !bytes.HasPrefix(header, []byte("ID3")) || header[3] < 2 || header[3] > 4 {
+		return 0, nil
+	}
+	body, ok := decodeSynchsafe(header[6:])
+	if !ok {
+		return 0, errTagSize
+	}
+	size = id3HeaderSize + int(body)
+	if header[3] == 4 && header[5]&tagFlagFooter != 0 {
+		size += id3HeaderSize
+	}
+	return size, nil
 }
 
 // hasMP3Frame reports whether data contains two MP3 frames in a row, or starts with one frame and ends before the next.

@@ -38,12 +38,12 @@ func processFolder(folder string, opts options) error {
 		song.song = name
 		opts.msg = &song
 		mp3File := filepath.Join(folder, name)
-		lyricsFile := findLyrics(mp3File)
+		lyricsFile := findLyricsFile(mp3File)
 		var reason string
 		switch {
 		case notFile(mp3File):
 			reason = "not a file"
-		case strings.HasSuffix(strings.TrimSuffix(name, ext), " - sylt"):
+		case hasAutomaticName(name):
 			reason = "existing output"
 		case lyricsFile == "":
 			reason = "no lyrics"
@@ -81,8 +81,8 @@ func processFolder(folder string, opts options) error {
 	return nil
 }
 
-// findLyrics returns the lyrics file with the same name as the song, or "" if there is none. It asks the file system for each name, because macOS can store the same name in two Unicode forms.
-func findLyrics(mp3File string) string {
+// findLyricsFile returns the lyrics file with the same name as the song, or "" if there is none. It asks the file system for each name, because macOS can store the same name in two Unicode forms.
+func findLyricsFile(mp3File string) string {
 	base := strings.TrimSuffix(mp3File, filepath.Ext(mp3File))
 	for _, ext := range []string{".lrc", ".LRC", ".srt", ".SRT", ".vtt", ".VTT"} {
 		if !notFile(base + ext) {

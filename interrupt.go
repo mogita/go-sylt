@@ -1,6 +1,7 @@
 package main
 
 import (
+	"io/fs"
 	"os"
 	"os/signal"
 	"sync"
@@ -60,6 +61,10 @@ func uninterrupted(step func() error) error {
 // createUnfinished creates a new file that a signal removes until it is discarded or taken out of unfinished.files.
 func createUnfinished(path string, flag int, mode os.FileMode) (f *os.File, err error) {
 	err = uninterrupted(func() error {
+		// On Windows, older Go versions follow a broken link and create its target.
+		if _, err := os.Lstat(path); err == nil {
+			return &fs.PathError{Op: "open", Path: path, Err: fs.ErrExist}
+		}
 		if f, err = os.OpenFile(path, flag|os.O_CREATE|os.O_EXCL, mode); err == nil {
 			unfinished.files[f] = true
 		}

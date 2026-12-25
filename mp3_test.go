@@ -147,8 +147,9 @@ func TestStandardInput(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"/dev/stdin"}, "Language: eng\n[00:01.000] Hello\n"},
-		{[]string{"--export", "/dev/stdin"}, "[00:01.000]Hello\n"},
+		{[]string{"/dev/stdin"}, "[00:01.000]Hello\n"},
+		{[]string{"-"}, "[00:01.000]Hello\n"},
+		{[]string{"--logging", "none", "-o", "-", "-", lrcPath}, makeTag(4, 0, title+testSYLTFrame+strings.Replace(testSYLTFrame, "eng", "und", 1)+strings.Repeat("\x00", id3PaddingBytes)) + testAudio},
 		{[]string{"--logging", "error", "--lang", "eng", "-o", output, "/dev/stdin", lrcPath}, output + "\n"},
 	} {
 		stdin, err := os.Open(mp3Path)

@@ -30,6 +30,9 @@ archives:
       - src: README.md
         info:
           mtime: "{{ .CommitDate }}"
+      - src: USAGE.md
+        info:
+          mtime: "{{ .CommitDate }}"
     format_overrides:
       - goos: windows
         formats: [zip]
