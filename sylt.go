@@ -339,6 +339,9 @@ func addLyrics(path string, src io.Reader, entries []LyricEntry, opts options) (
 	if err := checkAudio(inputName(path), tag, body); err != nil {
 		return nil, nil, err
 	}
+	for _, text := range tag.unclear {
+		opts.msg.warnUnclear(text)
+	}
 
 	// Build SYLT payload
 	var payload []byte
@@ -574,6 +577,11 @@ func readSYLTFrames(mp3File string, msg *messages) (sylt [][]byte, version byte,
 	}
 	if len(sylt) == 0 {
 		return nil, 0, noFrameError(mp3File, false)
+	}
+	for _, text := range tag.unclear {
+		if text.id == "SYLT" {
+			msg.warnUnclear(text)
+		}
 	}
 	if damage != nil {
 		msg.leaveOut("the ID3 tag is damaged, so lyrics can be missing or wrong: %v", damage)

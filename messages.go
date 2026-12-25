@@ -77,6 +77,15 @@ func (m *messages) leaveOut(format string, args ...any) {
 	}
 }
 
+// warnUnclear reports a text that can be wrong.
+func (m *messages) warnUnclear(text unclearText) {
+	hint := ""
+	if text.id == "APIC" {
+		hint = ", so please check the picture, too"
+	}
+	m.warn("%s can be %q or %q, using %q%s", text.id, text.used, text.other, text.used, hint)
+}
+
 // exitCode reports err and returns the exit code of the program.
 func (m *messages) exitCode(err error) int {
 	if err != nil {

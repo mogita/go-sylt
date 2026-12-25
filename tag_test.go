@@ -489,6 +489,7 @@ func FuzzParseTag(f *testing.F) {
 	f.Add([]byte(makeTag(3, 0xC0, "\x00\x00\x00\x06\x00\x00\x00\x00\x00\x00"+title) + testAudio))
 	f.Add([]byte(makeTag(4, 0xD0, "\x00\x00\x00\x06\x01\x00"+title) + "3DI\x04\x00\x10\x00\x00\x00\x16" + testAudio))
 	f.Add([]byte(makeTag(4, 0, "tit2"+title[4:]+"junk")))
+	f.Add([]byte(makeTag(4, 0x80, "COMM\x00\x00\x00\x13\x00\x00\x01eng\xfe\xff\x00\x4e\x00\x00\xfe\xff\x00\x4e\xff\x00\x00"+testSYLTFrame+title)))
 	f.Add([]byte(makeTag(4, 0, "TALB\x00\x00\x00\xc8\x00\x02"+strings.Repeat("\xff\x00", 100)+title)))
 
 	f.Fuzz(func(t *testing.T, data []byte) {

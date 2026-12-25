@@ -31,10 +31,11 @@ var blankHeader = make([]byte, id3HeaderSize)
 
 // id3Tag is an existing tag, reduced to what the new tag keeps of it.
 type id3Tag struct {
-	exists  bool   // false if the file has no tag
-	version byte   // 3 or 4
-	flags   byte   // header flags that are still true for the new tag
-	frames  []byte // all frames in their original order, ready to be written
+	exists  bool          // false if the file has no tag
+	version byte          // 3 or 4
+	flags   byte          // header flags that are still true for the new tag
+	frames  []byte        // all frames in their original order, ready to be written
+	unclear []unclearText // texts in frames that can be wrong
 }
 
 // parseTag reads the ID3v2 tag at the start of r. The returned audio reader continues with the first byte after the tag. Without a tag it returns an empty ID3v2.4 tag. It never seeks, so r can be a pipe. If the tag is damaged, it returns an error and also the frames that can still be read. They are only good for reading, because a new tag must not lose anything.
@@ -95,29 +96,35 @@ func parseTag(r io.Reader) (tag id3Tag, audio *bufio.Reader, err error) {
 		}
 	}
 
-	normalize := func(body []byte) ([]byte, error) {
+	normalize := func(body []byte) ([]byte, []unclearText, error) {
 		if flags&tagFlagExtended != 0 {
 			var err error
 			if body, err = skipExtendedHeader(body, version); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 		}
 		return normalizeFrames(body, version, flags&tagFlagUnsync != 0, truncated)
 	}
 	var frames []byte
+	var unclear []unclearText
 	if version == 3 && flags&tagFlagUnsync != 0 {
-		frames, err = normalize(removeUnsync(body))
-		// Some writers set the flag without encoding the data. Then only the unchanged data fits together.
-		if raw, rawErr := normalize(body); rawErr == nil && (err != nil || countGoodText(raw, version) > countGoodText(frames, version)) {
-			frames, err = raw, nil
+		decoded, _ := removeUnsync(body)
+		frames, _, err = normalize(decoded)
+		plain, _, plainErr := normalize(body)
+		switch {
+		case plainErr != nil:
+		case err != nil: // only the stored data has valid frames
+			frames, err = plain, nil
+		default:
+			frames, unclear = chooseReadings(frames, []flaggedFrames{{0, len(frames), plain}}, version, false)
 		}
 	} else {
-		frames, err = normalize(body)
+		frames, unclear, err = normalize(body)
 	}
 	if damage == nil {
 		damage = err
 	}
-	return id3Tag{exists: true, version: version, flags: flags & tagFlagExperimental, frames: frames}, src, damage
+	return id3Tag{exists: true, version: version, flags: flags & tagFlagExperimental, frames: frames, unclear: unclear}, src, damage
 }
 
 // withSYLT returns the complete new tag: header, existing frames, a SYLT frame with the given payload, and padding.
@@ -204,9 +211,11 @@ func skipExtendedHeader(body []byte, version byte) ([]byte, error) {
 }
 
 // normalizeFrames copies all frames of a tag body without empty frames and the padding. For ID3v2.4 it also decodes unsynchronised frames and makes all sizes synchsafe. Stray data after the padding is dropped. If any other part of body is not a frame, it returns an error and the frames before that part.
-func normalizeFrames(body []byte, version byte, unsync, truncated bool) (frames []byte, err error) {
+func normalizeFrames(body []byte, version byte, unsync, truncated bool) (frames []byte, unclear []unclearText, err error) {
 	paddingStart := len(bytes.TrimRight(body, "\x00"))
 	knownFrame := -1
+	var flagged []flaggedFrames
+	plainTag := false
 	for pos := 0; pos < paddingStart; {
 		// Some readers, such as ffmpeg, still find a whole frame behind the padding, so that is not stray data.
 		if bytes.HasPrefix(body[pos:], blankHeader) && !plausibleFrame(bytes.TrimLeft(body[pos:], "\x00")) {
@@ -242,16 +251,21 @@ func normalizeFrames(body []byte, version byte, unsync, truncated bool) (frames 
 		if version == 4 && (unsync || format&frameFlagUnsync != 0) {
 			// A data length indicator holds the decoded size, so it stays correct.
 			format &^= frameFlagUnsync
-			decoded := removeUnsync(data)
-			frame := func(data []byte) []byte { return appendFrame(nil, version, header[:4], status, format, data) }
-			// Some writers set the flag without encoding the data. The text shows whether that is the case.
-			if len(decoded) == len(data) || countGoodText(frame(data), version) <= countGoodText(frame(decoded), version) {
-				data = decoded
+			decoded, plain := removeUnsync(data)
+			plainTag = plainTag || plain
+			if len(decoded) < len(data) {
+				start := len(frames)
+				frames = appendFrame(frames, version, header[:4], status, format, decoded)
+				flagged = append(flagged, flaggedFrames{start, len(frames), appendFrame(nil, version, header[:4], status, format, data)})
+				continue
 			}
 		}
 		frames = appendFrame(frames, version, header[:4], status, format, data)
 	}
-	return frames, err
+	if len(flagged) > 0 {
+		frames, unclear = chooseReadings(frames, flagged, version, plainTag)
+	}
+	return frames, unclear, err
 }
 
 // countGoodText returns the number of SYLT entries that are in the order of time, in all frames whose entries end exactly at the end of the frame, plus the number of other frames that isPlainBigEndian accepts. Wrongly decoded frames have fewer of them.
@@ -405,8 +419,8 @@ func appendFrame(dst []byte, version byte, id []byte, status, format byte, data 
 	return append(dst, data...)
 }
 
-// removeUnsync reverses the unsynchronisation scheme. Some writers set the flag without encoding the data. If that is certain, it returns b unchanged.
-func removeUnsync(b []byte) []byte {
+// removeUnsync reverses the unsynchronisation scheme, or returns b unchanged and true if it is certainly not encoded.
+func removeUnsync(b []byte) (decoded []byte, plain bool) {
 	var added, missing bool
 	for i := 1; i < len(b); i++ {
 		if b[i-1] != 0xFF {
@@ -414,16 +428,16 @@ func removeUnsync(b []byte) []byte {
 		}
 		// Every writer adds 0x00 between 0xFF and a byte of 0xE0 or more.
 		if b[i] >= 0xE0 {
-			return b
+			return b, true
 		}
 		// TagLib# also adds it before 0x20 to 0xDF, but then before all of them.
 		missing = missing || b[i] >= 0x20
 		added = added || b[i] == 0 && i+1 < len(b) && b[i+1] >= 0x20 && b[i+1] < 0xE0
 	}
 	if added && missing {
-		return b
+		return b, true
 	}
-	return bytes.ReplaceAll(b, []byte{0xFF, 0x00}, []byte{0xFF})
+	return bytes.ReplaceAll(b, []byte{0xFF, 0x00}, []byte{0xFF}), false
 }
 
 // decodeSynchsafe reads 4 bytes with 7 bits each. It reports false if a high bit is set.
