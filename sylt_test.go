@@ -264,11 +264,14 @@ func TestParseLyrics_LeftOut(t *testing.T) {
 		{"LRC lines that cannot be read", "[00:01.00]A\n\nplain text\n[Chorus]\n[00:xx]B\n[71583:00.00]C\n[00:01.0000]D\n[ar:Name][00:02.00]E [Live]", []LyricEntry{{"A", 1000}}, []int{3, 4, 5, 6, 7, 8}},
 		{"LRC more than 59 seconds", "[00:01.00]A\n[00:75.00]B\n[00:02.00][00:60.00]C", []LyricEntry{{"A", 1000}}, []int{2, 3}},
 		{"LRC invalid offset", "[00:01.00]A\n[offset:soon]", []LyricEntry{{"A", 1000}}, []int{2}},
+		{"LRC background vocals", "[00:01.00]A\n[bg:<00:01.20>oh]\n[00:02.00]B", []LyricEntry{{"A", 1000}, {"B", 2000}}, []int{2}},
+		{"LRC text with an arrow", "[ti:Title]\n2 --> 3\n[00:01.00]A", []LyricEntry{{"A", 1000}}, []int{2}},
 		{"LRC offset pushes a line past the limit", "[offset:-1]\n[00:01.00]A\n[71582:47.295]B", []LyricEntry{{"A", 1001}}, []int{3}},
 
 		{"SRT without numbers", "00:00:01,000 --> 00:00:02,000\nOne\n\n00:00:03,000 --> 00:00:04,000\nTwo", []LyricEntry{{"One", 1000}, {"Two", 3000}}, nil},
 		{"SRT cue without text", srt + "2\n00:00:03,000 --> 00:00:04,000\n\n3\n\n", []LyricEntry{{"One", 1000}}, nil},
 		{"SRT invalid time", srt + "2\n00:00:0x,000 --> 00:00:04,000\nTwo\n\n3\n00:99:00,000 --> 00:99:04,000\nThree\n\n4\n00:00:60,000 --> 00:01:04,000\nFour", []LyricEntry{{"One", 1000}, {"Three", 5940000}}, []int{6, 14}},
+		{"SRT invalid end time", "1\n00:00:01,000 --> 00:00:0x,000\nOne\n\n2\n00:00:03,000 -->\nTwo", []LyricEntry{{"One", 1000}, {"Two", 3000}}, nil},
 		{"SRT negative time", srt + "2\n-00:00:01,000 --> 00:00:04,000\nTwo", []LyricEntry{{"One", 1000}}, []int{6}},
 		{"SRT time that does not fit", srt + "2\n1194:00:00,000 --> 1194:00:01,000\nTwo\n\n3\n99999999999:00:00,000 --> 99999999999:00:01,000\nThree", []LyricEntry{{"One", 1000}}, []int{6, 10}},
 		{"SRT text after an empty line", srt + "more text\nand more\n\n2\n00:00:03,000 --> 00:00:04,000\nTwo", []LyricEntry{{"One", 1000}, {"Two", 3000}}, []int{5}},
@@ -281,6 +284,8 @@ func TestParseLyrics_LeftOut(t *testing.T) {
 		{"SRT text with an arrow", "1\n00:00:01,000 --> 00:00:02,000\nGo --> there", []LyricEntry{{"Go --> there", 1000}}, nil},
 
 		{"WebVTT sections", "WEBVTT - title\nKind: captions\n\nNOTE\na comment\n\nSTYLE\n::cue { color: red }\n\nREGION\nid:fred\n\nname\n00:01.000 --> 00:02.000 align:start\nOne", []LyricEntry{{"One", 1000}}, nil},
+		{"WebVTT empty line before the header", "\n\nWEBVTT\n\n00:00:01.000 --> 00:00:02.000\n<v Bob>One &amp; two", []LyricEntry{{"One & two", 1000}}, nil},
+		{"WebVTT invalid time first", "00:0x.000 --> 00:02.000\nOne\n\n00:03.000 --> 00:04.000\n<v Bob>Two", []LyricEntry{{"Two", 3000}}, []int{1}},
 		{"WebVTT text without a time", "WEBVTT\n\n00:01.000 --> 00:02.000\nOne\n\nlost\n", []LyricEntry{{"One", 1000}}, []int{6}},
 		{"WebVTT header before the first cue", "WEBVTT\n00:01.000 --> 00:02.000\nOne", []LyricEntry{{"One", 1000}}, nil},
 	}
@@ -312,7 +317,8 @@ func TestParseLyrics_Format(t *testing.T) {
 		"\r\n 1\r\n0:00:01.000-->0:00:02.000" + text:         srt,
 		"00:01.000 --> 00:02.000" + text:                     vtt,
 		"WEBVTT\n\n00:00:01.000 --> 00:00:02.000" + text:     vtt,
-		"\ufeffWEBVTT\n\n00:00:01.000 --> 00:00:02.0" + text: "",
+		"\ufeffWEBVTT\n\n00:00:01.000 --> 00:00:02.0" + text: vtt,
+		"WEBVTT\n\n00:00:01.0 --> 00:00:02.000" + text:       "",
 	} {
 		got, err := parseLyrics(content, func(int) {})
 		if want == "" {

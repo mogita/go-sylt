@@ -2,32 +2,36 @@ package main
 
 import (
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
 
 var (
-	// The hours are optional, as in WebVTT. Everything after the end time, such as WebVTT settings, is ignored.
-	cueTimeRegex = regexp.MustCompile(`^\s*(?:(\d+):)?(\d{1,2}):([0-5]\d)[,.](\d{3})\s*-->\s*(?:\d+:)?\d{1,2}:\d{2}[,.]\d{3}`)
+	// The hours are optional, as in WebVTT. The end time is not checked, because it is not stored.
+	cueTimeRegex = regexp.MustCompile(`^\s*(?:(\d+):)?(\d{1,2}):([0-5]\d)[,.](\d{3})\s*-->`)
 	// A line that is meant as a cue time, even if the time is not valid.
 	cueArrowRegex   = regexp.MustCompile(`^\s*-?\d[^-]*-->`)
 	cueNumberRegex  = regexp.MustCompile(`^\s*\d+\s*$`)
 	vttSectionRegex = regexp.MustCompile(`^\s*(?:WEBVTT|NOTE|STYLE|REGION)\b`)
 )
 
-// cueFormat reports whether the lines are SRT or WebVTT. If both are false, there are no cues.
+// cueFormat reports whether the lines are SRT or WebVTT, which the first line with a valid time decides. If both are false, there are no cues.
 func cueFormat(lines []string) (srt, vtt bool) {
-	if strings.HasPrefix(strings.TrimSpace(lines[0]), "WEBVTT") {
+	first := slices.IndexFunc(lines, func(line string) bool { return strings.TrimSpace(line) != "" })
+	if first >= 0 && strings.HasPrefix(strings.TrimSpace(lines[first]), "WEBVTT") {
 		return false, true
 	}
 	for _, line := range lines {
-		if cueArrowRegex.MatchString(line) {
-			m := cueTimeRegex.FindStringSubmatch(line)
-			vtt = m != nil && m[1] == ""
+		if lrcLeadingRegex.MatchString(strings.TrimSpace(line)) {
+			return false, false
+		}
+		if m := cueTimeRegex.FindStringSubmatch(line); m != nil {
+			vtt = m[1] == ""
 			return !vtt, vtt
 		}
 	}
-	return false, false
+	return slices.ContainsFunc(lines, cueArrowRegex.MatchString), false
 }
 
 // cueMilliseconds returns the start time of a cue. ok is false if the line has no valid time.

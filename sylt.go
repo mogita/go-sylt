@@ -90,8 +90,9 @@ const lrcTimestamp = `(\d+):(\d{1,2})(?:[.:](\d{1,3}))?`
 var (
 	lrcLeadingRegex = regexp.MustCompile(`^\[` + lrcTimestamp + `\]`)
 	// Square brackets without a fraction, as in "at [12:30]", are lyric text.
-	lrcMarksRegex  = regexp.MustCompile(`\s*(?:(?:\[\d+:\d{1,2}[.:]\d{1,3}\]|<` + lrcTimestamp + `>)\s*)+`)
-	lrcOffsetRegex = regexp.MustCompile(`(?i)\[\s*offset\s*:([^\]]*)\]`)
+	lrcMarksRegex    = regexp.MustCompile(`\s*(?:(?:\[\d+:\d{1,2}[.:]\d{1,3}\]|<` + lrcTimestamp + `>)\s*)+`)
+	lrcOffsetRegex   = regexp.MustCompile(`(?i)\[\s*offset\s*:([^\]]*)\]`)
+	lrcWordTimeRegex = regexp.MustCompile(`<` + lrcTimestamp + `>`)
 	// Tag values may contain one level of brackets, as in [ti:Song [Live]].
 	lrcMetadataRegex = regexp.MustCompile(`^(?:\[\s*[A-Za-z#]\w*\s*:(?:[^\[\]]|\[[^\[\]]*\])*\]\s*)+$`)
 )
@@ -120,7 +121,8 @@ func parseLRC(lines []string, leftOut func(line int)) []LyricEntry {
 	var entries []LyricEntry
 	for i, line := range lines {
 		line = strings.TrimSpace(line)
-		if line == "" || lrcMetadataRegex.MatchString(line) {
+		// A tag with word times, such as [bg:<00:01.20>oh], contains lyrics.
+		if line == "" || lrcMetadataRegex.MatchString(line) && !lrcWordTimeRegex.MatchString(line) {
 			continue
 		}
 
