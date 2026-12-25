@@ -344,6 +344,30 @@ func TestFolder_StopsEarly(t *testing.T) {
 	}
 }
 
+func TestFolder_StdoutFails(t *testing.T) {
+	var names []string
+	for i := 0; i < 20; i++ {
+		names = append(names, fmt.Sprintf("%d.mp3", i), fmt.Sprintf("%d.lrc", i))
+	}
+	dir, output := testFolder(t, names...), t.TempDir()
+	readOnly, err := os.Open(filepath.Join(dir, names[0]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = readOnly.Close() }()
+	var stderr strings.Builder
+	cmd := cliCommand("-y", "--parallel", "1", "--logging", "error", "-o", output, dir)
+	cmd.Stdout, cmd.Stderr = readOnly, &stderr
+	_ = cmd.Run() // the exit code is checked below
+	if code := cmd.ProcessState.ExitCode(); code != exitIncomplete || !strings.HasSuffix(stderr.String(), "Error: stopped, because the paths of the new files cannot be printed\n") {
+		t.Errorf("exit code = %d, want %d, stderr = %q", code, exitIncomplete, stderr.String())
+	}
+	entries, err := os.ReadDir(output)
+	if err != nil || len(entries) == 0 || len(entries) > 3 {
+		t.Errorf("%d copies, want 1 to 3 (error: %v)", len(entries), err)
+	}
+}
+
 func TestFolder_FailureLeavesNoFolder(t *testing.T) {
 	dir, output := testFolder(t, "bad/a.mp3", "bad/a.lrc", "blank/b.mp3", "blank/b.lrc", "good/c.mp3", "good/c.lrc"), t.TempDir()
 	writeTestFile(t, filepath.Join(dir, "bad", "a.mp3"), "RIFF....WAVE")

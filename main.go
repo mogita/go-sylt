@@ -7,6 +7,7 @@ import (
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 // Build-time variable set via -ldflags
@@ -69,13 +70,28 @@ func buildVersion(info *debug.BuildInfo, ok bool) string {
 }
 
 func main() {
+	fillStandardFiles()
 	handleSignals()
 	exit(run(os.Args[1:]))
 }
 
+// fillStandardFiles opens the null device for stdin, stdout and stderr if they are closed. Older Go versions would give their numbers to the next files, so messages could end up in a song.
+func fillStandardFiles() {
+	for {
+		fd, err := syscall.Open(os.DevNull, syscall.O_RDWR, 0)
+		if err != nil {
+			return
+		}
+		if fd > 2 {
+			_ = syscall.Close(fd)
+			return
+		}
+	}
+}
+
 // run does what the command line asks for and returns the exit code.
 func run(args []string) int {
-	msg := &messages{stdout: pipeWriter{os.Stdout}, stderr: os.Stderr, level: levelInfo}
+	msg := &messages{stdout: pipeWriter{os.Stdout}, stderr: pipeWriter{os.Stderr}, level: levelInfo}
 	currentVersion := buildVersion(debug.ReadBuildInfo())
 	help := fmt.Sprintf(helpText, currentVersion)
 	versionText := fmt.Sprintf("go-sylt version %s %s/%s", currentVersion, runtime.GOOS, runtime.GOARCH)
@@ -85,7 +101,7 @@ func run(args []string) int {
 	case wants(args, "--version"):
 		return msg.exitCode(msg.result(versionText))
 	case len(args) == 0:
-		fmt.Fprintln(os.Stderr, help)
+		_, _ = fmt.Fprintln(msg.stderr, help)
 		return exitError
 	}
 

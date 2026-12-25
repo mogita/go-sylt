@@ -298,7 +298,10 @@ func processFiles(mp3File, lyricsFile string, opts options) error {
 	if strings.HasPrefix(path, "-") {
 		path = "./" + path // so that other commands do not take it for an option
 	}
-	return opts.msg.result(path)
+	if err := opts.msg.result(path); err != nil {
+		opts.msg.leaveOut("%s is complete, but its path cannot be printed: %v", path, err)
+	}
+	return nil
 }
 
 func readLyricsFile(path string, msg *messages) ([]LyricEntry, error) {

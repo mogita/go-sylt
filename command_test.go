@@ -140,6 +140,18 @@ func TestOutputWithoutPermission(t *testing.T) {
 	}
 }
 
+func TestHyphenIsNeverAFolder(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "-"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := cliCommand("-")
+	cmd.Dir, cmd.Stdin = dir, strings.NewReader(makeTag(4, 0, testSYLTFrame)+testAudio)
+	if out, err := cmd.CombinedOutput(); err != nil || string(out) != "[00:01.000]Hello\n" {
+		t.Errorf("got %q, %v", out, err)
+	}
+}
+
 func TestSpellingsOfHelp(t *testing.T) {
 	mp3Path, lrcPath := writeTestInput(t, testAudio)
 	for arg, want := range map[string]string{"-help": "Usage:", "--h": "Usage:", "--help=true": "Usage:", "-version": "go-sylt version", "--version=true": "go-sylt version"} {

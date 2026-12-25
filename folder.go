@@ -34,10 +34,11 @@ type folderRun struct {
 	folderOptions
 	opts options
 
-	mu                     sync.Mutex // guards the numbers and opts.msg.incomplete
+	mu                     sync.Mutex // guards the other fields while songs are written
 	matched, copies        int        // songs with lyrics, and how many of them have a copy already
 	size                   int64
 	added, skipped, failed int
+	stopped                bool // no other song may be started
 }
 
 func processFolder(folder string, folderOpts folderOptions, opts options) error {
@@ -266,6 +267,12 @@ func (run *folderRun) write() error {
 	}
 	found := 0
 	err := run.walk(run.folder, 0, false, func(song string) {
+		run.mu.Lock()
+		stopped := run.stopped
+		run.mu.Unlock()
+		if stopped {
+			return
+		}
 		if info, err := os.Stat(song); err == nil && info.Mode()&specialFile != 0 || errors.Is(err, fs.ErrNotExist) {
 			return
 		}
@@ -278,6 +285,9 @@ func (run *folderRun) write() error {
 	})
 	close(songs)
 	workers.Wait()
+	if run.stopped {
+		return errors.New("stopped, because the paths of the new files cannot be printed")
+	}
 	if err == nil && found != run.matched {
 		run.opts.msg.leaveOut("the folder has changed from %s to %d, so not all are processed", plural(run.matched, "song"), found)
 	}
@@ -296,6 +306,7 @@ func (run *folderRun) writeSong(song string) {
 	run.mu.Lock()
 	defer run.mu.Unlock()
 	run.opts.msg.incomplete = run.opts.msg.incomplete || opts.msg.incomplete
+	run.stopped = run.stopped || opts.msg.stdoutFailed
 	switch {
 	case errors.Is(err, errNoLyrics):
 		opts.msg.info("skipped, %v", err)
