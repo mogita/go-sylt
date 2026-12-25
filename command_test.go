@@ -114,6 +114,22 @@ func TestInvalidCommands(t *testing.T) {
 	checkDir(t, folder)
 }
 
+func TestOutputWithoutPermission(t *testing.T) {
+	if os.Geteuid() == 0 || runtime.GOOS == "windows" {
+		t.Skip("permissions do not apply")
+	}
+	mp3Path, lrcPath := writeTestInput(t, testAudio)
+	locked := filepath.Join(t.TempDir(), "locked.mp3")
+	writeTestFile(t, locked, testAudio)
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	want := "Error: the output exists, but cannot be read: open " + locked + ": permission denied\n" + helpHint + "\n"
+	if _, stderr, code := runCLI(t, "-o", locked, mp3Path, lrcPath); stderr != want || code != exitError {
+		t.Errorf("stderr = %q, exit code = %d, want %q", stderr, code, want)
+	}
+}
+
 func TestSpellingsOfHelp(t *testing.T) {
 	mp3Path, lrcPath := writeTestInput(t, testAudio)
 	for arg, want := range map[string]string{"-help": "Usage:", "--h": "Usage:", "--help=true": "Usage:", "-version": "go-sylt version", "--version=true": "go-sylt version"} {

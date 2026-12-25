@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -188,6 +189,10 @@ func checkOutput(path string) error {
 	err = checkMP3(path)
 	if errors.Is(err, errTagSize) {
 		return fmt.Errorf("the output exists, but its ID3 tag is damaged, so go-sylt cannot tell whether it is an MP3 file: %s (%v)", path, err)
+	}
+	var accessErr *fs.PathError
+	if errors.As(err, &accessErr) {
+		return fmt.Errorf("the output exists, but cannot be read: %w", err)
 	}
 	if err != nil {
 		return fmt.Errorf("the output exists and is not an MP3 file: %s", path)
