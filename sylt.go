@@ -88,13 +88,13 @@ func parseLyrics(content string, leftOut func(line int)) ([]LyricEntry, error) {
 const lrcTimestamp = `(\d+):(\d{1,2})(?:[.:](\d{1,3}))?`
 
 var (
-	lrcLeadingRegex = regexp.MustCompile(`^\[` + lrcTimestamp + `\]`)
+	lrcLeadingRegex = regexp.MustCompile(lineStart + `\[` + lrcTimestamp + `\]`)
 	// Square brackets without a fraction, as in "at [12:30]", are lyric text.
 	lrcMarksRegex  = regexp.MustCompile(`\s*(?:(?:\[\d+:\d{1,2}[.:]\d{1,3}\]|<` + lrcTimestamp + `>)\s*)+`)
 	lrcOffsetRegex = regexp.MustCompile(`(?i)\[\s*offset\s*:([^\]]*)\]`)
-	lrcVocalsRegex = regexp.MustCompile(`\[\s*[A-Za-z]\w*\s*:\s*<` + lrcTimestamp + `>`)
+	lrcVocalsRegex = regexp.MustCompile(`(?i)\[\s*bg\s*:\s*[^\s\]]`)
 	// Tag values may contain one level of brackets, as in [ti:Song [Live]].
-	lrcMetadataRegex = regexp.MustCompile(`^(?:\[\s*[A-Za-z#]\w*\s*:(?:[^\[\]]|\[[^\[\]]*\])*\]\s*)+$`)
+	lrcMetadataRegex = regexp.MustCompile(lineStart + `(?:\[\s*[A-Za-z#]\w*\s*:(?:[^\[\]]|\[[^\[\]]*\])*\]\s*)+$`)
 )
 
 // parseLRC parses LRC format. Lines may contain one or more leading
@@ -121,13 +121,13 @@ func parseLRC(lines []string, leftOut func(line int)) []LyricEntry {
 	var entries []LyricEntry
 	for i, line := range lines {
 		line = strings.TrimSpace(line)
-		// A tag whose value starts with a word time, such as [bg:<00:01.20>oh], contains lyrics.
-		if line == "" || lrcMetadataRegex.MatchString(line) && !lrcVocalsRegex.MatchString(line) {
+		// Unlike other tags, background vocals such as [bg:<00:01.20>oh] are lyrics.
+		if line == "" || lrcMetadataRegex.MatchString(line) && !lrcVocalsRegex.MatchString(lrcMarksRegex.ReplaceAllString(line, "")) {
 			continue
 		}
 
 		var starts []uint32
-		valid, hasFraction := true, false
+		complete, hasFraction := true, false
 		for {
 			m := lrcLeadingRegex.FindStringSubmatch(line)
 			// After a timestamp with a fraction, one without it is lyric text, as in "[00:12.00][3:16] John".
@@ -136,8 +136,10 @@ func parseLRC(lines []string, leftOut func(line int)) []LyricEntry {
 			}
 			hasFraction = hasFraction || m[3] != ""
 			ms, ok := lrcMilliseconds(m[1], m[2], m[3], offset)
-			valid = valid && ok
-			starts = append(starts, ms)
+			if ok {
+				starts = append(starts, ms)
+			}
+			complete = complete && ok
 			line = strings.TrimSpace(line[len(m[0]):])
 		}
 
@@ -147,12 +149,11 @@ func parseLRC(lines []string, leftOut func(line int)) []LyricEntry {
 			}
 			return ""
 		}))
-		if len(starts) > 0 && text == "" {
+		if text == "" && (len(starts) > 0 || !complete) {
 			continue
 		}
-		if len(starts) == 0 || !valid {
+		if len(starts) == 0 || !complete {
 			leftOut(i + 1)
-			continue
 		}
 
 		for _, ms := range starts {
