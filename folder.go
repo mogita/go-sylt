@@ -261,16 +261,15 @@ func (run *folderRun) write() error {
 		go func() {
 			defer workers.Done()
 			for song := range songs {
-				run.writeSong(song)
+				if !run.isStopped() { // the song can have waited for a while
+					run.writeSong(song)
+				}
 			}
 		}()
 	}
 	found := 0
 	err := run.walk(run.folder, 0, false, func(song string) {
-		run.mu.Lock()
-		stopped := run.stopped
-		run.mu.Unlock()
-		if stopped {
+		if run.isStopped() {
 			return
 		}
 		if info, err := os.Stat(song); err == nil && info.Mode()&specialFile != 0 || errors.Is(err, fs.ErrNotExist) {
@@ -292,6 +291,12 @@ func (run *folderRun) write() error {
 		run.opts.msg.leaveOut("the folder has changed from %s to %d, so not all are processed", plural(run.matched, "song"), found)
 	}
 	return err
+}
+
+func (run *folderRun) isStopped() bool {
+	run.mu.Lock()
+	defer run.mu.Unlock()
+	return run.stopped
 }
 
 func (run *folderRun) writeSong(song string) {

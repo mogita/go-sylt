@@ -363,8 +363,8 @@ func TestFolder_StdoutFails(t *testing.T) {
 		t.Errorf("exit code = %d, want %d, stderr = %q", code, exitIncomplete, stderr.String())
 	}
 	entries, err := os.ReadDir(output)
-	if err != nil || len(entries) == 0 || len(entries) > 3 {
-		t.Errorf("%d copies, want 1 to 3 (error: %v)", len(entries), err)
+	if err != nil || len(entries) != 1 {
+		t.Errorf("%d copies, want 1 (error: %v)", len(entries), err)
 	}
 }
 
