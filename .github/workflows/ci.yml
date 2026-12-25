@@ -5,6 +5,11 @@ on:
     branches: [ main ]
   pull_request:
 
+# A new push to a pull request stops the checks of the old one, which would only keep machines busy.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   test:
     name: Test
@@ -15,22 +20,12 @@ jobs:
     
     steps:
     - name: Check out code
-      uses: actions/checkout@v4
+      uses: actions/checkout@v6
 
     - name: Set up Go
-      uses: actions/setup-go@v5
+      uses: actions/setup-go@v6
       with:
         go-version: ${{ matrix.go-version }}
-
-    - name: Cache Go modules
-      uses: actions/cache@v4
-      with:
-        path: |
-          ~/.cache/go-build
-          ~/go/pkg/mod
-        key: ${{ runner.os }}-go-${{ matrix.go-version }}-${{ hashFiles('**/go.sum') }}
-        restore-keys: |
-          ${{ runner.os }}-go-${{ matrix.go-version }}-
 
     - name: Download dependencies
       run: go mod download
@@ -45,6 +40,7 @@ jobs:
       uses: coverallsapp/github-action@v2
       with:
         github-token: ${{ secrets.GITHUB_TOKEN }}
+        fail-on-error: false # an outage of Coveralls says nothing about the code
         file: coverage.out
         format: golang
         flag-name: go-${{ matrix.go-version }}
@@ -56,14 +52,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        # GitHub has too few arm64 machines for macos-latest, so many of its jobs never start.
+        os: [windows-latest, macos-15-intel]
 
     steps:
     - name: Check out code
-      uses: actions/checkout@v4
+      uses: actions/checkout@v6
 
     - name: Set up Go
-      uses: actions/setup-go@v5
+      uses: actions/setup-go@v6
       with:
         go-version: '1.21' # builds the releases
 
@@ -76,10 +73,10 @@ jobs:
 
     steps:
     - name: Check out code
-      uses: actions/checkout@v4
+      uses: actions/checkout@v6
 
     - name: Set up Go
-      uses: actions/setup-go@v5
+      uses: actions/setup-go@v6
       with:
         go-version: '1.21'
 
@@ -94,22 +91,12 @@ jobs:
     
     steps:
     - name: Check out code
-      uses: actions/checkout@v4
+      uses: actions/checkout@v6
 
     - name: Set up Go
-      uses: actions/setup-go@v5
+      uses: actions/setup-go@v6
       with:
         go-version: '1.21'
-
-    - name: Cache Go modules
-      uses: actions/cache@v4
-      with:
-        path: |
-          ~/.cache/go-build
-          ~/go/pkg/mod
-        key: ${{ runner.os }}-go-1.21-${{ hashFiles('**/go.sum') }}
-        restore-keys: |
-          ${{ runner.os }}-go-1.21-
 
     - name: Download dependencies
       run: go mod download
@@ -123,25 +110,21 @@ jobs:
     name: Build
     runs-on: ubuntu-latest
     needs: [test, test-os, test-32-bit, lint]
-    
+    if: ${{ !cancelled() }}
+
     steps:
+    # A skipped job would count as passed, and a job that never got a machine is not a failure.
+    - name: Check the tests
+      if: contains(needs.*.result, 'failure')
+      run: exit 1
+
     - name: Check out code
-      uses: actions/checkout@v4
+      uses: actions/checkout@v6
 
     - name: Set up Go
-      uses: actions/setup-go@v5
+      uses: actions/setup-go@v6
       with:
         go-version: '1.21'
-
-    - name: Cache Go modules
-      uses: actions/cache@v4
-      with:
-        path: |
-          ~/.cache/go-build
-          ~/go/pkg/mod
-        key: ${{ runner.os }}-go-1.21-${{ hashFiles('**/go.sum') }}
-        restore-keys: |
-          ${{ runner.os }}-go-1.21-
 
     - name: Download dependencies
       run: go mod download
@@ -163,4 +146,5 @@ jobs:
       uses: coverallsapp/github-action@v2
       with:
         github-token: ${{ secrets.GITHUB_TOKEN }}
+        fail-on-error: false # an outage of Coveralls says nothing about the code
         parallel-finished: true

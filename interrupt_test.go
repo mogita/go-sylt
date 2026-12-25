@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -16,8 +17,8 @@ import (
 
 // The song comes from a pipe that never ends, so the signal always arrives during the write.
 func TestInterrupt_RemovesUnfinishedFile(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows cannot send a signal to one process")
+	if runtime.GOOS == "windows" || signal.Ignored(os.Interrupt) {
+		t.Skip("Windows cannot send a signal to one process, and a background job of a shell ignores it")
 	}
 	for _, tt := range []struct {
 		signal os.Signal

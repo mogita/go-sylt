@@ -411,7 +411,7 @@ func TestFolder_FailureLeavesNoFolder(t *testing.T) {
 	checkDir(t, output, "good")
 }
 
-// The reader closes the pipe after the first path, while other songs are being written.
+// Nobody reads the pipe, so the first path ends the run while other songs are being written.
 func TestFolder_ClosedPipe(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows has no SIGPIPE")
@@ -430,15 +430,11 @@ func TestFolder_ClosedPipe(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		_ = reader.Close()
 		cmd := cliCommand("-y", "--parallel", "16", dir)
 		cmd.Stdout = writer
-		if err := cmd.Start(); err != nil {
-			t.Fatal(err)
-		}
+		_ = cmd.Run() // the exit code is checked below
 		_ = writer.Close()
-		_, _ = reader.Read(make([]byte, 10))
-		_ = reader.Close()
-		_ = cmd.Wait() // the exit code is checked below
 		if code := cmd.ProcessState.ExitCode(); code != 128+int(syscall.SIGPIPE) {
 			t.Errorf("the command ended with %v, want exit code 141", cmd.ProcessState)
 		}
