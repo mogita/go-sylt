@@ -35,10 +35,12 @@ func handleSignals() {
 			_ = f.Close() // Windows cannot remove an open file
 			_ = os.Remove(f.Name())
 		}
-		signal.Reset(s)
 		// Go ignores SIGPIPE from a process, Linux ignores any signal for process 1, as in a container, and Windows cannot send them.
-		if p, err := os.FindProcess(os.Getpid()); err == nil && s != syscall.SIGPIPE && p.Pid != 1 && p.Signal(s) == nil {
-			time.Sleep(time.Second)
+		if p, err := os.FindProcess(os.Getpid()); err == nil && s != syscall.SIGPIPE && p.Pid != 1 {
+			signal.Reset(s) // not for SIGPIPE, or another failed write would end the program without the exit code
+			if p.Signal(s) == nil {
+				time.Sleep(time.Second)
+			}
 		}
 		os.Exit(128 + int(s.(syscall.Signal)))
 	}()
