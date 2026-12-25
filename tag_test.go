@@ -212,9 +212,8 @@ func TestProcessFiles_ReplacesSYLT(t *testing.T) {
 func TestReadSYLT_UnreadableFrames(t *testing.T) {
 	const (
 		lyrics      = "Language: eng\n[00:01.000] Hello\n"
-		timeWarning = "unsupported timestamp format: 0x01\n"
-		typeWarning = "unsupported content type: 0x05\n"
-		noneRead    = "Error: no SYLT frame in the MP3 file can be read\n"
+		timeError   = "Error: skipped SYLT frame 1: unsupported timestamp format: 0x01\n"
+		typeWarning = "Warning: skipped SYLT frame 2: unsupported content type: 0x05\n"
 	)
 	mpegTime := strings.Replace(testSYLTFrame, "eng\x02", "eng\x01", 1)
 	chords := strings.Replace(testSYLTFrame, "eng\x02\x01", "eng\x02\x05", 1)
@@ -225,18 +224,20 @@ func TestReadSYLT_UnreadableFrames(t *testing.T) {
 		wantStderr string
 		wantCode   int
 	}{
-		{"none can be read", mpegTime + chords, "", "Warning: skipped SYLT frame 1: " + timeWarning + "Warning: skipped SYLT frame 2: " + typeWarning + noneRead, 1},
-		{"first cannot be read", mpegTime + testSYLTFrame, lyrics, "Warning: skipped SYLT frame 1: " + timeWarning, 0},
-		{"second cannot be read", testSYLTFrame + chords + testSYLTFrame, lyrics + "\n" + lyrics, "Warning: skipped SYLT frame 2: " + typeWarning, 0},
+		{"none can be read", mpegTime + chords, "", timeError + typeWarning + "Error: the lyrics in %s cannot be read\n", 1},
+		{"first cannot be read", mpegTime + testSYLTFrame, lyrics, timeError, 4},
+		{"second is not lyrics", testSYLTFrame + chords + testSYLTFrame, lyrics + "\n" + lyrics, typeWarning, 0},
+		{"no lyrics", strings.Replace(chords, "eng", "zho", 1) + chords, "", strings.Replace(typeWarning, "2", "1", 1) + typeWarning + "Error: no lyrics found in %s\n", 3},
 		{"all can be read", testSYLTFrame, lyrics, "", 0},
-		{"no frame", "", "", "Error: no SYLT frames found in MP3 file\n", 1},
+		{"no frame", "", "", "Error: no lyrics found in %s\n", 3},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			mp3Path, _ := writeTestInput(t, makeTag(4, 0, tt.frames)+testAudio)
 			stdout, stderr, code := runCLI(t, mp3Path)
-			if stdout != tt.wantStdout || stderr != tt.wantStderr || code != tt.wantCode {
-				t.Errorf("got %q, %q, %d\nwant %q, %q, %d", stdout, stderr, code, tt.wantStdout, tt.wantStderr, tt.wantCode)
+			wantStderr := strings.ReplaceAll(tt.wantStderr, "%s", mp3Path)
+			if stdout != tt.wantStdout || stderr != wantStderr || code != tt.wantCode {
+				t.Errorf("got %q, %q, %d\nwant %q, %q, %d", stdout, stderr, code, tt.wantStdout, wantStderr, tt.wantCode)
 			}
 		})
 	}
@@ -308,24 +309,23 @@ func TestReadSYLT_RareTags(t *testing.T) {
 				mp3 += testAudio
 			}
 			mp3Path, lrcPath := writeTestInput(t, mp3)
-			export, exportCode := strings.ReplaceAll(tt.want, "] ", "]"), 0
-			if tt.name == "cut off in the lyrics" || tt.name == "size of the lyrics is too large" {
-				export, exportCode = "", 1 // the lyrics themselves are damaged
+			wantCode := 0
+			if tt.damaged {
+				wantCode = exitIncomplete
 			}
 			for _, mode := range []struct {
-				args     []string
-				want     string
-				wantCode int
+				args []string
+				want string
 			}{
-				{[]string{mp3Path}, "Language: eng\n" + tt.want, 0},
-				{[]string{"--export", mp3Path}, export, exportCode},
+				{[]string{mp3Path}, "Language: eng\n" + tt.want},
+				{[]string{"--export", mp3Path}, strings.ReplaceAll(tt.want, "] ", "]")},
 			} {
 				stdout, stderr, code := runCLI(t, mode.args...)
-				if stdout != mode.want || code != mode.wantCode {
-					t.Errorf("%q: stdout = %q, exit code = %d, want %q and %d (stderr: %q)", mode.args, stdout, code, mode.want, mode.wantCode, stderr)
+				if stdout != mode.want || code != wantCode {
+					t.Errorf("%q: stdout = %q, exit code = %d, want %q and %d (stderr: %q)", mode.args, stdout, code, mode.want, wantCode, stderr)
 				}
-				if got := strings.HasPrefix(stderr, "Warning: the ID3 tag is damaged"); got != tt.damaged || !tt.damaged && stderr != "" {
-					t.Errorf("%q: stderr = %q, want a warning: %v", mode.args, stderr, tt.damaged)
+				if got := strings.HasPrefix(stderr, "Error: the ID3 tag is damaged"); got != tt.damaged || !tt.damaged && stderr != "" {
+					t.Errorf("%q: stderr = %q, want an error: %v", mode.args, stderr, tt.damaged)
 				}
 			}
 			// Writing must not start from a damaged tag.
@@ -349,7 +349,7 @@ func TestReadSYLT_AfterMalformedFrame(t *testing.T) {
 			if err := processFiles(mp3Path, lrcPath, options{lang: "eng"}); err != nil {
 				t.Fatalf("processFiles: %v", err)
 			}
-			if err := readSYLT(getOutputPath(mp3Path)); err != nil {
+			if err := readSYLT(getOutputPath(mp3Path), &messages{stdout: io.Discard}); err != nil {
 				t.Errorf("readSYLT: %v", err)
 			}
 		})

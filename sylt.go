@@ -57,15 +57,15 @@ func normalizeLanguageCode(lang string) (string, error) {
 	return lower, nil
 }
 
-// parseLyrics detects format and parses lyrics file, sorted by timestamp as the ID3v2 spec asks of SYLT.
-func parseLyrics(content string, filename string) ([]LyricEntry, error) {
+// parseLyrics detects format and parses lyrics file, sorted by timestamp as the ID3v2 spec asks of SYLT. It calls leftOut with the number of each line that it cannot read.
+func parseLyrics(content string, filename string, leftOut func(line int)) ([]LyricEntry, error) {
 	ext := strings.ToLower(filepath.Ext(filename))
 
 	var entries []LyricEntry
 	var err error
 	switch ext {
 	case ".lrc":
-		entries, err = parseLRC(content)
+		entries, err = parseLRC(content, leftOut)
 	case ".srt":
 		entries, err = parseSRT(content)
 	case ".vtt":
@@ -85,13 +85,8 @@ func parseLyrics(content string, filename string) ([]LyricEntry, error) {
 // timestamps such as [mm:ss], [mm:ss.xx] or [mm:ss:xx]; each timestamp
 // produces an entry pointing at the same text. Word marks such as
 // [mm:ss.xx] or <mm:ss.xx> are removed from the text. The [offset:ms] tag is
-// applied, and lines that cannot be parsed are reported on stderr.
-func parseLRC(content string) ([]LyricEntry, error) {
-	return parseLRCLines(content, warnLRCLine)
-}
-
-// parseLRCLines is parseLRC with its own handling of lines that cannot be parsed.
-func parseLRCLines(content string, warn func(number int)) ([]LyricEntry, error) {
+// applied, and leftOut gets the numbers of the lines that cannot be parsed.
+func parseLRC(content string, leftOut func(line int)) ([]LyricEntry, error) {
 	const timestamp = `(\d+):(\d{1,2})(?:[.:](\d{1,3}))?`
 	leadingRegex := regexp.MustCompile(`^\[` + timestamp + `\]`)
 	// Square brackets without a fraction, as in "at [12:30]", are lyric text.
@@ -111,7 +106,7 @@ func parseLRCLines(content string, warn func(number int)) ([]LyricEntry, error) 
 		}
 		value, err := strconv.ParseInt(strings.ReplaceAll(m[1], " ", ""), 10, 32)
 		if err != nil {
-			warn(i + 1)
+			leftOut(i + 1)
 			continue
 		}
 		offset = value
@@ -149,7 +144,7 @@ func parseLRCLines(content string, warn func(number int)) ([]LyricEntry, error) 
 			continue
 		}
 		if len(starts) == 0 || !valid {
-			warn(i + 1)
+			leftOut(i + 1)
 			continue
 		}
 
@@ -180,10 +175,6 @@ func lrcMilliseconds(minutes, seconds, fraction string, offset int64) (ms uint32
 		return 0, false
 	}
 	return uint32(total), true
-}
-
-func warnLRCLine(number int) {
-	fmt.Fprintf(os.Stderr, "Warning: failed to parse LRC line %d\n", number)
 }
 
 // parseSRT parses SRT subtitle format
@@ -353,9 +344,10 @@ type options struct {
 	uslt    bool
 	output  string // empty means the default path
 	inPlace bool
+	msg     *messages
 }
 
-// processFiles handles the main logic
+// processFiles writes the MP3 file with the lyrics and prints its path.
 func processFiles(mp3File, lyricsFile string, opts options) error {
 	// Check if files exist
 	if _, err := os.Stat(mp3File); os.IsNotExist(err) {
@@ -380,13 +372,18 @@ func processFiles(mp3File, lyricsFile string, opts options) error {
 	}
 
 	// Parse lyrics
-	entries, err := parseLyrics(text, lyricsFile)
+	entries, err := parseLyrics(text, lyricsFile, func(line int) {
+		opts.msg.leaveOut("line %d of %s cannot be read and is left out", line, lyricsFile)
+	})
 	if err != nil {
 		return fmt.Errorf("failed to parse lyrics: %v", err)
 	}
 
 	if opts.inPlace {
-		return updateInPlace(mp3File, entries, opts)
+		if err := updateInPlace(mp3File, entries, opts); err != nil {
+			return err
+		}
+		return finishFile(mp3File, entries, opts)
 	}
 
 	// Generate output path
@@ -409,8 +406,13 @@ func processFiles(mp3File, lyricsFile string, opts options) error {
 	if err := writeOutput(outputPath, newTag, audio); err != nil {
 		return fmt.Errorf("failed to write output MP3 file: %v", err)
 	}
+	return finishFile(outputPath, entries, opts)
+}
 
-	return nil
+// finishFile reports a written file.
+func finishFile(path string, entries []LyricEntry, opts options) error {
+	opts.msg.info("added %d lines in language %s", len(entries), opts.lang)
+	return opts.msg.result(path)
 }
 
 // chooseOutputPath returns the path for a new MP3 file. A path from -o must not exist yet.
@@ -453,6 +455,13 @@ func addLyrics(src io.Reader, entries []LyricEntry, opts options) (newTag []byte
 	return newTag, audio, nil
 }
 
+// contentTypeError is the content type of a SYLT frame that contains something else than lyrics, such as chords.
+type contentTypeError byte
+
+func (e contentTypeError) Error() string {
+	return fmt.Sprintf("unsupported content type: 0x%02x", byte(e))
+}
+
 // parseSYLTFrame parses SYLT frame data and returns entries and language code
 func parseSYLTFrame(frameData []byte) ([]LyricEntry, string, error) {
 	entries, lang, _, err := parseSYLT(frameData)
@@ -470,19 +479,19 @@ func parseSYLT(frameData []byte) (entries []LyricEntry, lang string, complete bo
 	lang = string(frameData[1:4])
 	timestampFormat := frameData[4]
 	if timestampFormat != timestampFormatMilliseconds {
-		return nil, "", false, fmt.Errorf("unsupported timestamp format: 0x%02x", timestampFormat)
+		return nil, lang, false, fmt.Errorf("unsupported timestamp format: 0x%02x", timestampFormat)
 	}
 
 	contentType := frameData[5]
 	if contentType != contentTypeLyrics {
-		return nil, "", false, fmt.Errorf("unsupported content type: 0x%02x", contentType)
+		return nil, lang, false, contentTypeError(contentType)
 	}
 
 	// Skip content descriptor based on encoding
 	pos := 6
 	terminator := getTextTerminator(encoding)
-	pos = skipDescriptor(frameData, pos, terminator)
-	if pos >= len(frameData) {
+	start, pos := findTerminator(frameData, pos, terminator)
+	if start == len(frameData) {
 		return nil, "", false, fmt.Errorf("invalid SYLT frame: no descriptor terminator")
 	}
 
@@ -543,12 +552,6 @@ func findTerminator(data []byte, pos int, terminator []byte) (start, end int) {
 		}
 	}
 	return len(data), len(data)
-}
-
-// skipDescriptor skips the content descriptor field
-func skipDescriptor(data []byte, pos int, terminator []byte) int {
-	_, end := findTerminator(data, pos, terminator)
-	return end
 }
 
 // readEncodedText reads text based on the specified encoding
@@ -619,47 +622,64 @@ func decodeUTF16(data []byte, order binary.ByteOrder) (string, error) {
 }
 
 // readSYLT shows the SYLT frames of an MP3 file. It returns an error if none of them can be read.
-func readSYLT(mp3File string) error {
+func readSYLT(mp3File string, msg *messages) error {
 	// Check if file exists
 	if _, err := os.Stat(mp3File); os.IsNotExist(err) {
 		return fmt.Errorf("MP3 file not found: %s", mp3File)
 	}
 
-	frames, version, _, err := readSYLTFrames(mp3File)
+	frames, version, err := readSYLTFrames(mp3File, msg)
 	if err != nil {
 		return err
 	}
 
-	// Process each SYLT frame
-	shown := 0
+	var shown []string
+	unreadable := false
 	for i, frame := range frames {
-		entries, lang, _, err := readSYLTFrame(frame, version)
+		entries, lang, complete, err := readSYLTFrame(frame, version)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "Warning: skipped SYLT frame %d: %v\n", i+1, err)
+			unreadable = msg.skipFrame(i+1, err, true) || unreadable
 			continue
 		}
-
-		if shown > 0 {
-			fmt.Println() // Add blank line between multiple frames
+		if !complete {
+			msg.leaveOut("SYLT frame %d is cut off", i+1)
 		}
-		displaySYLT(entries, lang)
-		shown++
+		shown = append(shown, displaySYLT(entries, lang))
 	}
-	if shown == 0 {
-		return fmt.Errorf("no SYLT frame in the MP3 file can be read")
+	if len(shown) == 0 {
+		return noFrameError(mp3File, unreadable)
 	}
-
-	return nil
+	return msg.result(strings.Join(shown, "\n\n"))
 }
 
-// readSYLTFrames returns all SYLT frames in the MP3 file, the version of the tag, and whether the tag is damaged. It reads a damaged tag as far as possible.
-func readSYLTFrames(mp3File string) (sylt [][]byte, version byte, damaged bool, err error) {
+// skipFrame reports a SYLT frame that cannot be read, and returns true if the result misses its lyrics.
+func (m *messages) skipFrame(number int, err error, wanted bool) bool {
+	const format = "skipped SYLT frame %d: %v"
+	var other contentTypeError
+	if errors.As(err, &other) || !wanted {
+		m.warn(format, number, err)
+		return false
+	}
+	m.leaveOut(format, number, err)
+	return true
+}
+
+// noFrameError is the error for an MP3 file without any lyrics that can be used.
+func noFrameError(mp3File string, unreadable bool) error {
+	if unreadable {
+		return fmt.Errorf("the lyrics in %s cannot be read", mp3File)
+	}
+	return fmt.Errorf("%w in %s", errNoLyrics, mp3File)
+}
+
+// readSYLTFrames returns all SYLT frames in the MP3 file and the version of the tag, as far as it can read a damaged tag.
+func readSYLTFrames(mp3File string, msg *messages) (sylt [][]byte, version byte, err error) {
 	if err := checkMP3Input(mp3File); err != nil {
-		return nil, 0, false, err
+		return nil, 0, err
 	}
 	f, err := os.Open(mp3File)
 	if err != nil {
-		return nil, 0, false, fmt.Errorf("failed to open MP3 file: %v", err)
+		return nil, 0, fmt.Errorf("failed to open MP3 file: %v", err)
 	}
 	defer func() { _ = f.Close() }()
 
@@ -670,15 +690,15 @@ func readSYLTFrames(mp3File string) (sylt [][]byte, version byte, damaged bool, 
 		}
 	}
 	if len(sylt) == 0 && damage != nil {
-		return nil, 0, true, fmt.Errorf("failed to read ID3 tag: %v", damage)
+		return nil, 0, fmt.Errorf("failed to read ID3 tag: %v", damage)
 	}
 	if len(sylt) == 0 {
-		return nil, 0, false, errors.New("no SYLT frames found in MP3 file")
+		return nil, 0, noFrameError(mp3File, false)
 	}
 	if damage != nil {
-		fmt.Fprintf(os.Stderr, "Warning: the ID3 tag is damaged, so lyrics can be missing or wrong: %v\n", damage)
+		msg.leaveOut("the ID3 tag is damaged, so lyrics can be missing or wrong: %v", damage)
 	}
-	return sylt, tag.version, damage != nil, nil
+	return sylt, tag.version, nil
 }
 
 // readSYLTFrame is parseSYLT for a whole frame from readSYLTFrames.
@@ -696,13 +716,11 @@ func readSYLTFrame(frame []byte, version byte) (entries []LyricEntry, lang strin
 	return entries, lang, complete, err
 }
 
-// displaySYLT displays SYLT content in a readable format
-func displaySYLT(entries []LyricEntry, lang string) {
-	fmt.Printf("Language: %s\n", lang)
+// displaySYLT returns SYLT content in a readable format
+func displaySYLT(entries []LyricEntry, lang string) string {
+	lines := []string{"Language: " + lang}
 	for _, entry := range entries {
-		minutes := entry.Ms / 60000
-		seconds := (entry.Ms % 60000) / 1000
-		milliseconds := entry.Ms % 1000
-		fmt.Printf("[%02d:%02d.%03d] %s\n", minutes, seconds, milliseconds, entry.Text)
+		lines = append(lines, fmt.Sprintf("[%02d:%02d.%03d] %s", entry.Ms/60000, entry.Ms/1000%60, entry.Ms%1000, entry.Text))
 	}
+	return strings.Join(lines, "\n")
 }

@@ -1,0 +1,78 @@
+package main
+
+import (
+	"os"
+	"os/signal"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+)
+
+// unfinished holds the files that a signal removes, and its lock protects the steps that a signal must not cut short.
+var unfinished = struct {
+	sync.Mutex
+	files map[*os.File]bool
+}{files: map[*os.File]bool{}}
+
+var interrupted atomic.Bool
+
+// handleSignals removes the unfinished files after Ctrl-C or a termination signal, then lets the signal end the program, because an exit code would not stop a shell loop.
+func handleSignals() {
+	signals := make(chan os.Signal, 1)
+	for _, s := range []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP} {
+		if !signal.Ignored(s) {
+			signal.Notify(signals, s)
+		}
+	}
+	go func() {
+		s := <-signals
+		interrupted.Store(true)
+		unfinished.Lock() // it is never unlocked, so nothing new starts
+		for f := range unfinished.files {
+			_ = f.Close() // Windows cannot remove an open file
+			_ = os.Remove(f.Name())
+		}
+		signal.Reset(s)
+		// Linux ignores the signal for process 1, as in a container, and Windows cannot send it.
+		if p, err := os.FindProcess(os.Getpid()); err == nil && p.Pid != 1 && p.Signal(s) == nil {
+			time.Sleep(time.Second)
+		}
+		os.Exit(128 + int(s.(syscall.Signal)))
+	}()
+}
+
+// exit ends the program, unless a signal is already doing that.
+func exit(code int) {
+	if interrupted.Load() {
+		select {}
+	}
+	os.Exit(code)
+}
+
+// uninterrupted runs a step that a signal must not cut short.
+func uninterrupted(step func() error) error {
+	unfinished.Lock()
+	defer unfinished.Unlock()
+	return step()
+}
+
+// createUnfinished creates a new file that a signal removes until it is discarded or taken out of unfinished.files.
+func createUnfinished(path string, flag int, mode os.FileMode) (f *os.File, err error) {
+	err = uninterrupted(func() error {
+		if f, err = os.OpenFile(path, flag|os.O_CREATE|os.O_EXCL, mode); err == nil {
+			unfinished.files[f] = true
+		}
+		return err
+	})
+	return f, err
+}
+
+// discard closes and removes a file from createUnfinished.
+func discard(f *os.File) {
+	_ = uninterrupted(func() error {
+		_ = f.Close()
+		delete(unfinished.files, f)
+		return os.Remove(f.Name())
+	})
+}

@@ -12,30 +12,33 @@ import (
 )
 
 // exportLRC returns the lyrics in one language as LRC. Unless langGiven is set, the MP3 file must have lyrics in one language only.
-func exportLRC(mp3File, lang string, langGiven bool) (string, error) {
-	frames, version, damaged, err := readSYLTFrames(mp3File)
+func exportLRC(mp3File, lang string, langGiven bool, msg *messages) (string, error) {
+	frames, version, err := readSYLTFrames(mp3File, msg)
 	if err != nil {
 		return "", err
 	}
 
+	lang = strings.ToLower(lang)
 	var langs []string
 	count := map[string]int{}
 	newest := map[string][]LyricEntry{}
 	timedByWord := map[string]bool{}
+	unreadable := false
 	for i, frame := range frames {
 		entries, frameLang, joined, complete, err := readLines(frame, version)
-		if err == nil && damaged && !complete {
-			// Wrong lines in an LRC file would go unnoticed.
-			err = errors.New("the lyrics are damaged")
-		}
-		if err == nil && len(entries) == 0 {
-			err = errors.New("no lyrics")
-		}
+		frameLang = strings.ToLower(frameLang)
+		wanted := !langGiven || frameLang == "" || frameLang == lang
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "Warning: skipped SYLT frame %d: %v\n", i+1, err)
+			unreadable = msg.skipFrame(i+1, err, wanted) || unreadable
 			continue
 		}
-		frameLang = strings.ToLower(frameLang)
+		if !complete && wanted {
+			msg.leaveOut("SYLT frame %d is cut off", i+1)
+		}
+		if len(entries) == 0 {
+			msg.warn("skipped SYLT frame %d: it has no text", i+1)
+			continue
+		}
 		if count[frameLang] == 0 {
 			langs = append(langs, frameLang)
 		}
@@ -43,28 +46,27 @@ func exportLRC(mp3File, lang string, langGiven bool) (string, error) {
 		newest[frameLang], timedByWord[frameLang] = entries, joined
 	}
 
-	lang = strings.ToLower(lang)
 	switch {
-	case len(langs) == 0:
-		return "", errors.New("no SYLT frame in the MP3 file can be read")
+	case len(langs) == 0 || langGiven && count[lang] == 0 && unreadable:
+		return "", noFrameError(mp3File, unreadable)
 	case langGiven && count[lang] == 0:
-		return "", fmt.Errorf("the MP3 file has no lyrics in language %q (found: %s)", lang, strings.Join(langs, ", "))
+		return "", fmt.Errorf("%w in language %q (found: %s)", errNoLyrics, lang, strings.Join(langs, ", "))
 	case !langGiven && len(langs) > 1:
 		return "", fmt.Errorf("the MP3 file has lyrics in several languages, choose one with --lang: %s", strings.Join(langs, ", "))
 	case !langGiven:
 		lang = langs[0]
 	}
 	if count[lang] > 1 {
-		fmt.Fprintf(os.Stderr, "Warning: the MP3 file has %d SYLT frames in language %s, exporting the last one\n", count[lang], lang)
+		msg.warn("the MP3 file has %d SYLT frames in language %s, using the last one", count[lang], lang)
 	}
 
 	if timedByWord[lang] {
-		fmt.Fprintln(os.Stderr, "Warning: the lyrics are timed by word, but the export keeps only the start time of each line")
+		msg.warn("the lyrics are timed by word, but LRC keeps only the start time of each line")
 	}
 
 	lrc, changed := formatLRC(newest[lang])
 	if changed > 0 {
-		fmt.Fprintf(os.Stderr, "Warning: %d line(s) will change when imported again, because LRC cannot store their text\n", changed)
+		msg.warn("%d line(s) will change when they are written again, because LRC cannot store their text", changed)
 	}
 	return lrc, nil
 }
@@ -73,7 +75,7 @@ func exportLRC(mp3File, lang string, langGiven bool) (string, error) {
 func readLines(frame []byte, version byte) (lines []LyricEntry, lang string, joined, complete bool, err error) {
 	entries, lang, complete, err := readSYLTFrame(frame, version)
 	if err != nil {
-		return nil, "", false, false, err
+		return nil, lang, false, false, err
 	}
 	lines, joined = cleanEntries(entries)
 	return lines, lang, joined, complete, nil
@@ -126,7 +128,7 @@ func formatLRC(entries []LyricEntry) (lrc string, changed int) {
 	for _, entry := range entries {
 		line := fmt.Sprintf("[%02d:%02d.%03d]%s\n", entry.Ms/60000, entry.Ms/1000%60, entry.Ms%1000, strings.ToValidUTF8(entry.Text, "\uFFFD"))
 		b.WriteString(line)
-		if parsed, _ := parseLRCLines(line, func(int) {}); !slices.Equal(parsed, []LyricEntry{entry}) {
+		if parsed, _ := parseLRC(line, func(int) {}); !slices.Equal(parsed, []LyricEntry{entry}) {
 			changed++
 		}
 	}

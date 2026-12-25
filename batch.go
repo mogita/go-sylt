@@ -9,26 +9,23 @@ import (
 	"strings"
 )
 
-// processFolder adds lyrics to every song directly in the folder and returns the number of songs that failed.
-func processFolder(folder string, opts options) (failed int, err error) {
-	opts.lang, err = normalizeLanguageCode(opts.lang)
-	if err != nil {
-		return 0, err
-	}
+// processFolder adds lyrics to every song directly in the folder.
+func processFolder(folder string, opts options) error {
+	msg := opts.msg
 	info, err := os.Stat(folder)
 	if err != nil {
-		return 0, err
+		return err
 	}
 	if !info.IsDir() {
-		return 0, fmt.Errorf("not a folder: %s", folder)
+		return fmt.Errorf("not a folder: %s", folder)
 	}
 	// This reads all names before the first write, so the loop never sees new output files.
 	entries, err := os.ReadDir(folder)
 	if err != nil {
-		return 0, err
+		return err
 	}
 
-	var added, skipped int
+	var added, skipped, failed int
 	for _, entry := range entries {
 		name := entry.Name()
 		ext := filepath.Ext(name)
@@ -37,6 +34,9 @@ func processFolder(folder string, opts options) (failed int, err error) {
 			continue
 		}
 
+		song := *msg
+		song.song = name
+		opts.msg = &song
 		mp3File := filepath.Join(folder, name)
 		lyricsFile := findLyrics(mp3File)
 		var reason string
@@ -49,25 +49,31 @@ func processFolder(folder string, opts options) (failed int, err error) {
 			reason = "no lyrics"
 		}
 		if reason != "" {
-			fmt.Printf("%s: skipped, %s\n", name, reason)
+			song.info("skipped, %s", reason)
 			skipped++
 			continue
 		}
 
-		fmt.Printf("%s: adding %s\n", name, filepath.Base(lyricsFile))
-		if err := processFiles(mp3File, lyricsFile, opts); err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %s: %v\n", name, err)
+		err := processFiles(mp3File, lyricsFile, opts)
+		msg.incomplete = msg.incomplete || song.incomplete
+		if err != nil {
+			song.fail(err)
 			failed++
 			continue
 		}
 		added++
 	}
 
-	if added+skipped+failed == 0 {
-		return 0, fmt.Errorf("no MP3 files in folder: %s", folder)
+	msg.info("added: %d, skipped: %d, failed: %d", added, skipped, failed)
+	switch {
+	case added == 0 && failed > 0:
+		return fmt.Errorf("no song in %s could be processed", folder)
+	case added == 0:
+		return fmt.Errorf("%w for the songs in %s", errNoLyrics, folder)
+	case failed > 0:
+		msg.incomplete = true
 	}
-	fmt.Printf("Added: %d, skipped: %d, failed: %d\n", added, skipped, failed)
-	return failed, nil
+	return nil
 }
 
 // findLyrics returns the lyrics file with the same name as the song, or "" if there is none. It asks the file system for each name, because macOS can store the same name in two Unicode forms.

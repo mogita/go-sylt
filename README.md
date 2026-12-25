@@ -86,7 +86,20 @@ Run `go-sylt --help` for all options.
 go-sylt [options] --batch <folder>
 ```
 
-Every MP3 file directly in the folder gets the lyrics with the same name. `song.mp3` takes the first of `song.lrc`, `song.srt` and `song.vtt` that exists. Songs without lyrics and existing " - sylt" files are skipped. The command lists every song, and its exit code is 1 if a song failed.
+Every MP3 file directly in the folder gets the lyrics with the same name. `song.mp3` takes the first of `song.lrc`, `song.srt` and `song.vtt` that exists. Songs without lyrics and existing " - sylt" files are skipped. The path of each new file goes to stdout, everything else to stderr. If only some songs fail, the exit code is 4.
+
+### Messages and exit codes
+
+Results go to stdout: the lyrics, or the path of each new file. Everything else goes to stderr. `--logging` with `none`, `error`, `warning` or `info` (default) sets how much that is.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Success |
+| 1 | Error, there is no result |
+| 3 | No lyrics found |
+| 4 | Incomplete: there is a result, but something is missing, such as lyric lines that cannot be read |
+
+If Ctrl-C or a termination signal ends `go-sylt`, no half-written file stays behind.
 
 ### Examples
 

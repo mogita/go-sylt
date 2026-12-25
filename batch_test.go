@@ -24,9 +24,14 @@ func batchFolder(t *testing.T, names ...string) string {
 	return dir
 }
 
-func checkBatch(t *testing.T, dir, wantStdout, wantStderr string, wantCode int) {
+// checkBatch runs the command on dir and expects new files for the songs in written.
+func checkBatch(t *testing.T, dir, wantStderr string, wantCode int, written ...string) {
 	t.Helper()
 	stdout, stderr, code := runCLI(t, "--lang", "ENG", "--batch", dir)
+	var wantStdout string
+	for _, song := range written {
+		wantStdout += getOutputPath(filepath.Join(dir, song)) + "\n"
+	}
 	if stdout != wantStdout {
 		t.Errorf("stdout:\n%s\nwant:\n%s", stdout, wantStdout)
 	}
@@ -72,27 +77,23 @@ func TestBatch(t *testing.T) {
 	writeTestFile(t, filepath.Join(dir, "folder.mp3", "deep.mp3"), testAudio)
 	writeTestFile(t, filepath.Join(dir, "folder.mp3", "deep.lrc"), testLRC)
 
-	upperLyrics := "upper.LRC"
-	if _, err := os.Stat(filepath.Join(dir, "upper.lrc")); err == nil {
-		upperLyrics = "upper.lrc" // this file system ignores case
-	}
-	checkBatch(t, dir, `-it's one.mp3: adding -it's one.lrc
-...dots.mp3: adding ...dots.lrc
-.hidden.mp3: skipped, no lyrics
-all.mp3: adding all.lrc
-bad lyrics.mp3: adding bad lyrics.lrc
-bad song.mp3: adding bad song.lrc
-folder.mp3: skipped, not a file
-none.mp3: skipped, no lyrics
-old - sylt.mp3: skipped, existing output
-two.mp3: adding two.srt
-upper.MP3: adding `+upperLyrics+`
-vtt.mp3: adding vtt.vtt
-Added: 6, skipped: 4, failed: 2
-`, `Warning: failed to parse LRC line 1
-Error: bad lyrics.mp3: failed to parse lyrics: no valid LRC entries found
-Error: bad song.mp3: not an MP3 file: `+filepath.Join(dir, "bad song.mp3")+` (detected format: WAV (RIFF))
-`, 1)
+	badLyrics := filepath.Join(dir, "bad lyrics.lrc")
+	const added = ": added 1 lines in language eng\n"
+	checkBatch(t, dir, "-it's one.mp3"+added+
+		"...dots.mp3"+added+
+		".hidden.mp3: skipped, no lyrics\n"+
+		"all.mp3"+added+
+		"Error: bad lyrics.mp3: line 1 of "+badLyrics+" cannot be read and is left out\n"+
+		"Error: bad lyrics.mp3: failed to parse lyrics: no valid LRC entries found\n"+
+		"Error: bad song.mp3: not an MP3 file: "+filepath.Join(dir, "bad song.mp3")+" (detected format: WAV (RIFF))\n"+
+		"folder.mp3: skipped, not a file\n"+
+		"none.mp3: skipped, no lyrics\n"+
+		"old - sylt.mp3: skipped, existing output\n"+
+		"two.mp3"+added+
+		"upper.MP3"+added+
+		"vtt.mp3"+added+
+		"added: 6, skipped: 4, failed: 2\n",
+		exitIncomplete, "-it's one.mp3", "...dots.mp3", "all.mp3", "two.mp3", "upper.MP3", "vtt.mp3")
 
 	checkBatchLyrics(t, dir, "-it's one.mp3", "-it's one.lrc")
 	checkBatchLyrics(t, dir, "...dots.mp3", "...dots.lrc")
@@ -105,21 +106,34 @@ Error: bad song.mp3: not an MP3 file: `+filepath.Join(dir, "bad song.mp3")+` (de
 
 func TestBatch_SecondRun(t *testing.T) {
 	dir := batchFolder(t, "a.mp3", "a.lrc", "b.mp3")
-	checkBatch(t, dir, "a.mp3: adding a.lrc\nb.mp3: skipped, no lyrics\nAdded: 1, skipped: 1, failed: 0\n", "", 0)
+	checkBatch(t, dir, "a.mp3: added 1 lines in language eng\nb.mp3: skipped, no lyrics\nadded: 1, skipped: 1, failed: 0\n", 0, "a.mp3")
 	output, err := os.ReadFile(filepath.Join(dir, "a - sylt.mp3"))
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	checkBatch(t, dir, "a - sylt.mp3: skipped, existing output\na.mp3: adding a.lrc\nb.mp3: skipped, no lyrics\nAdded: 1, skipped: 2, failed: 0\n", "", 0)
+	checkBatch(t, dir, "a - sylt.mp3: skipped, existing output\na.mp3: added 1 lines in language eng\nb.mp3: skipped, no lyrics\nadded: 1, skipped: 2, failed: 0\n", 0, "a.mp3")
 	checkDir(t, dir, "a - sylt.mp3", "a.lrc", "a.mp3", "b.mp3")
 	checkContent(t, filepath.Join(dir, "a - sylt.mp3"), string(output))
 }
 
+func TestBatch_NoSongs(t *testing.T) {
+	dir := batchFolder(t, "song.lrc", "._song.mp3")
+	checkBatch(t, dir, "added: 0, skipped: 0, failed: 0\nError: no lyrics found for the songs in "+dir+"\n", exitNoLyrics)
+}
+
 func TestBatch_AllSkipped(t *testing.T) {
 	dir := batchFolder(t, "a.mp3", "b.lrc")
-	checkBatch(t, dir, "a.mp3: skipped, no lyrics\nAdded: 0, skipped: 1, failed: 0\n", "", 0)
+	checkBatch(t, dir, "a.mp3: skipped, no lyrics\nadded: 0, skipped: 1, failed: 0\nError: no lyrics found for the songs in "+dir+"\n", exitNoLyrics)
 	checkDir(t, dir, "a.mp3", "b.lrc")
+}
+
+func TestBatch_AllFailed(t *testing.T) {
+	dir := batchFolder(t, "a.mp3", "a.lrc")
+	writeTestFile(t, filepath.Join(dir, "a.mp3"), "RIFF....WAVE")
+	checkBatch(t, dir, "Error: a.mp3: not an MP3 file: "+filepath.Join(dir, "a.mp3")+" (detected format: WAV (RIFF))\n"+
+		"added: 0, skipped: 0, failed: 1\nError: no song in "+dir+" could be processed\n", exitError)
+	checkDir(t, dir, "a.lrc", "a.mp3")
 }
 
 func TestBatch_Links(t *testing.T) {
@@ -136,13 +150,10 @@ func TestBatch_Links(t *testing.T) {
 		}
 	}
 
-	stdout, stderr, code := runCLI(t, "--lang", "eng", "--batch", dir)
-	if want := "broken.mp3: skipped, not a file\nlink.mp3: adding link.lrc\nloop.mp3: adding loop.lrc\nAdded: 1, skipped: 1, failed: 1\n"; stdout != want {
-		t.Errorf("stdout:\n%s\nwant:\n%s", stdout, want)
-	}
+	_, stderr, code := runCLI(t, "--lang", "eng", "--logging", "error", "--batch", dir)
 	// Lyrics that exist but cannot be read are a failure, not a song without lyrics.
-	if want := "Error: loop.mp3: failed to read lyrics file: "; !strings.HasPrefix(stderr, want) || code != 1 {
-		t.Errorf("stderr = %q, exit code = %d, want %q and 1", stderr, code, want)
+	if want := "Error: loop.mp3: failed to read lyrics file: "; !strings.HasPrefix(stderr, want) || strings.Count(stderr, "\n") != 1 || code != exitIncomplete {
+		t.Errorf("stderr = %q, exit code = %d, want %q and %d", stderr, code, want, exitIncomplete)
 	}
 	checkBatchLyrics(t, dir, "link.mp3", "source.lrc")
 }
@@ -153,7 +164,7 @@ func TestBatch_UnicodeForms(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "1 "+composed+".lrc")); err != nil {
 		t.Skip("this file system treats the two Unicode forms as different names")
 	}
-	if _, stderr, code := runCLI(t, "--lang", "eng", "--batch", dir); stderr != "" || code != 0 {
+	if _, stderr, code := runCLI(t, "--lang", "eng", "--logging", "warning", "--batch", dir); stderr != "" || code != 0 {
 		t.Errorf("stderr = %q, exit code = %d, want no error", stderr, code)
 	}
 	checkBatchLyrics(t, dir, "1 "+composed+".mp3", "1 "+decomposed+".lrc")
@@ -166,13 +177,12 @@ func TestBatch_CaseSensitive(t *testing.T) {
 		t.Skip("this file system ignores case")
 	}
 	writeTestFile(t, filepath.Join(dir, "song.mp3"), makeTag(3, 0, "")+testAudio)
-	checkBatch(t, dir, "song.MP3: adding song.LRC\nsong.mp3: adding song.LRC\nAdded: 2, skipped: 0, failed: 0\n", "", 0)
+	checkBatch(t, dir, "song.MP3: added 1 lines in language eng\nsong.mp3: added 1 lines in language eng\nadded: 2, skipped: 0, failed: 0\n", 0, "song.MP3", "song.mp3")
 	checkDir(t, dir, "song - sylt.MP3", "song - sylt.mp3", "song.LRC", "song.MP3", "song.mp3")
 }
 
 func TestBatch_Errors(t *testing.T) {
 	dir := batchFolder(t, "song.mp3", "song.lrc")
-	empty := batchFolder(t, "song.lrc", "._song.mp3")
 	song := filepath.Join(dir, "song.mp3")
 	missing := filepath.Join(dir, "missing")
 	tests := []struct {
@@ -187,7 +197,6 @@ func TestBatch_Errors(t *testing.T) {
 		{"invalid language", []string{"--lang", "english", "--batch", dir}, "language code must be"},
 		{"file", []string{"--batch", song}, "not a folder: " + song},
 		{"missing folder", []string{"--batch", missing}, missing},
-		{"no MP3 files", []string{"--batch", empty}, "no MP3 files in folder: " + empty},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

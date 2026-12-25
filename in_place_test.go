@@ -47,7 +47,6 @@ func makePipe(t *testing.T, path string) {
 }
 
 func TestOutputPath_CLI(t *testing.T) {
-	const success = "Successfully added SYLT lyrics to MP3 file\n"
 	mp3Path, lrcPath := writeTestInput(t, testAudio)
 	want := outputPathResult(t, mp3Path, lrcPath)
 	other := t.TempDir()
@@ -64,17 +63,17 @@ func TestOutputPath_CLI(t *testing.T) {
 	}
 
 	run("", "-o and --in-place cannot be used together", 1, "--lang", "eng", "-o", out, "--in-place", mp3Path, lrcPath)
-	run("", "the path is empty", 2, "--lang", "eng", "-o", "", mp3Path, lrcPath)
+	run("", "the path is empty", 1, "--lang", "eng", "-o", "", mp3Path, lrcPath)
 	run("", "-o cannot be used when showing lyrics", 1, "-o", out, mp3Path)
 	run("", "--in-place cannot be used when showing lyrics", 1, "--in-place", mp3Path)
 	checkDir(t, other)
 	checkContent(t, mp3Path, testAudio)
 
-	run(success, "", 0, "--lang", "eng", "-o", out, mp3Path, lrcPath)
+	run(out+"\n", "", 0, "--logging", "error", "--lang", "eng", "-o", out, mp3Path, lrcPath)
 	checkContent(t, out, want)
 	checkContent(t, mp3Path, testAudio)
 	checkDir(t, other, "new.mp3")
-	run(success, "", 0, "--lang", "eng", "--in-place", mp3Path, lrcPath)
+	run(mp3Path+"\n", "", 0, "--logging", "error", "--lang", "eng", "--in-place", mp3Path, lrcPath)
 	checkContent(t, mp3Path, want)
 	checkDir(t, filepath.Dir(mp3Path), "song.lrc", "song.mp3")
 }
@@ -228,8 +227,8 @@ func TestInPlace_Batch(t *testing.T) {
 	dir := batchFolder(t, "a.mp3", "a.lrc", "b.mp3")
 	for _, lyrics := range []string{"Helo", "Hello"} {
 		writeTestFile(t, filepath.Join(dir, "a.lrc"), "[00:01.00]"+lyrics)
-		stdout, stderr, code := runCLI(t, "--lang", "eng", "--batch", "--in-place", "--uslt", dir)
-		if want := "a.mp3: adding a.lrc\nb.mp3: skipped, no lyrics\nAdded: 1, skipped: 1, failed: 0\n"; stdout != want || stderr != "" || code != 0 {
+		stdout, stderr, code := runCLI(t, "--lang", "eng", "--logging", "warning", "--batch", "--in-place", "--uslt", dir)
+		if want := filepath.Join(dir, "a.mp3") + "\n"; stdout != want || stderr != "" || code != 0 {
 			t.Errorf("stdout = %q, stderr = %q, exit code = %d, want %q", stdout, stderr, code, want)
 		}
 	}
@@ -295,7 +294,7 @@ func TestInPlace_Unfinished(t *testing.T) {
 	for content, want := range map[string]string{
 		"":                     "song.mp3 is unchanged: delete the .tmp file",
 		"\x00\x00\x00\x04\x00": "song.mp3 is unchanged: delete the .tmp file",
-		"ID3\x04\x00":          "song.mp3 can be damaged: replace it with the .tmp file",
+		"ID3\x04\x00":          "song.mp3 can be damaged: copy the .tmp file",
 	} {
 		mp3Path, lrcPath := writeTestInput(t, testAudio)
 		dir, tmpPath := filepath.Dir(mp3Path), mp3Path+".go-sylt.tmp"
@@ -323,7 +322,8 @@ func TestInPlace_Interrupt(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows cannot send an interrupt to one process")
 	}
-	mp3Path, lrcPath := writeTestInput(t, testAudio+strings.Repeat("audio", 4<<20))
+	old := testAudio + strings.Repeat("audio", 4<<20)
+	mp3Path, lrcPath := writeTestInput(t, old)
 	want := outputPathResult(t, mp3Path, lrcPath)
 	cmd := outputPathCommand(mp3Path, lrcPath)
 	if err := cmd.Start(); err != nil {
@@ -336,11 +336,11 @@ func TestInPlace_Interrupt(t *testing.T) {
 	}
 	_ = cmd.Process.Signal(os.Interrupt) // it fails if the command is already done
 	_ = cmd.Wait()                       // the exit code is checked below
-	if code := cmd.ProcessState.ExitCode(); code != 130 && code != 0 {
-		t.Errorf("exit code = %d, want 130, or 0 if the signal came too late", code)
+	if state := cmd.ProcessState.String(); state != "signal: interrupt" && state != "exit status 0" {
+		t.Errorf("the command ended with %q, want the signal, or 0 if the signal came too late", state)
 	}
-	if got, err := os.ReadFile(mp3Path); err != nil || string(got) != want {
-		t.Errorf("the update is not complete: %d bytes (error: %v), want %d", len(got), err, len(want))
+	if got, err := os.ReadFile(mp3Path); err != nil || string(got) != want && string(got) != old {
+		t.Errorf("the MP3 file has %d bytes (error: %v), want the old %d or the new %d", len(got), err, len(old), len(want))
 	}
 	checkDir(t, filepath.Dir(mp3Path), "song.lrc", "song.mp3")
 }

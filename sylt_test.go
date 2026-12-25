@@ -2,9 +2,9 @@ package main
 
 import (
 	"bytes"
-	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -237,7 +237,7 @@ func TestParseLRC(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := parseLRC(tt.content)
+			got, err := parseLRC(tt.content, func(int) {})
 			if (err != nil) != tt.wantErr {
 				t.Errorf("parseLRC() error = %v, wantErr %v", err, tt.wantErr)
 				return
@@ -249,56 +249,27 @@ func TestParseLRC(t *testing.T) {
 	}
 }
 
-func TestParseLRCWarnings(t *testing.T) {
+func TestParseLRC_LeftOut(t *testing.T) {
 	tests := []struct {
 		name    string
 		content string
-		want    string
+		want    []int
 	}{
-		{"parsed", "[00:01.00]A\r\n[0:02]B", ""},
-		{"blank and textless lines", "\n[00:01.00]A\n  \n[00:02.00]\n[00:03.00] <00:03.00>\n", ""},
-		{
-			"metadata",
-			"\ufeff[ar:Name]\n[length:03:20]\n[ti:Song [Live]]\n[al:A] [by:B]\n[offset:]\n[offset:+500]\n[#:note]\n[00:01.00]A",
-			"",
-		},
-		{
-			"lines that cannot be parsed",
-			"[00:01.00]A\n\nplain text\n[Chorus]\n[00:xx]B\n[71583:00.00]C\n[00:01.0000]D\n[ar:Name][00:02.00]E [Live]",
-			"Warning: failed to parse LRC line 3\n" +
-				"Warning: failed to parse LRC line 4\n" +
-				"Warning: failed to parse LRC line 5\n" +
-				"Warning: failed to parse LRC line 6\n" +
-				"Warning: failed to parse LRC line 7\n" +
-				"Warning: failed to parse LRC line 8\n",
-		},
-		{"invalid offset", "[00:01.00]A\n[offset:soon]", "Warning: failed to parse LRC line 2\n"},
-		{"offset pushes a line past the limit", "[offset:-1]\n[00:01.00]A\n[71582:47.295]B", "Warning: failed to parse LRC line 3\n"},
+		{"parsed", "[00:01.00]A\r\n[0:02]B", nil},
+		{"blank and textless lines", "\n[00:01.00]A\n  \n[00:02.00]\n[00:03.00] <00:03.00>\n", nil},
+		{"metadata", "\ufeff[ar:Name]\n[length:03:20]\n[ti:Song [Live]]\n[al:A] [by:B]\n[offset:]\n[offset:+500]\n[#:note]\n[00:01.00]A", nil},
+		{"lines that cannot be parsed", "[00:01.00]A\n\nplain text\n[Chorus]\n[00:xx]B\n[71583:00.00]C\n[00:01.0000]D\n[ar:Name][00:02.00]E [Live]", []int{3, 4, 5, 6, 7, 8}},
+		{"invalid offset", "[00:01.00]A\n[offset:soon]", []int{2}},
+		{"offset pushes a line past the limit", "[offset:-1]\n[00:01.00]A\n[71582:47.295]B", []int{3}},
 	}
-
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			stderr, err := os.Create(filepath.Join(t.TempDir(), "stderr"))
-			if err != nil {
-				t.Fatalf("failed to create stderr file: %v", err)
+			var got []int
+			if _, err := parseLRC(tt.content, func(line int) { got = append(got, line) }); err != nil {
+				t.Fatalf("parseLRC() error = %v", err)
 			}
-			original := os.Stderr
-			os.Stderr = stderr
-			_, parseErr := parseLRC(tt.content)
-			os.Stderr = original
-			if err := stderr.Close(); err != nil {
-				t.Fatalf("failed to close stderr file: %v", err)
-			}
-			if parseErr != nil {
-				t.Fatalf("parseLRC() error = %v", parseErr)
-			}
-
-			got, err := os.ReadFile(stderr.Name())
-			if err != nil {
-				t.Fatalf("failed to read stderr file: %v", err)
-			}
-			if string(got) != tt.want {
-				t.Errorf("stderr = %q, want %q", got, tt.want)
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("lines left out = %v, want %v", got, tt.want)
 			}
 		})
 	}
@@ -631,7 +602,7 @@ func TestParseLyrics(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := parseLyrics(tt.content, tt.filename)
+			_, err := parseLyrics(tt.content, tt.filename, func(int) {})
 			if (err != nil) != tt.wantErr {
 				t.Errorf("parseLyrics() error = %v, wantErr %v", err, tt.wantErr)
 			}
@@ -683,7 +654,7 @@ func TestParseLyricsSortsByTimestamp(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := parseLyrics(tt.content, tt.filename)
+			got, err := parseLyrics(tt.content, tt.filename, func(int) {})
 			if err != nil {
 				t.Fatalf("parseLyrics() error = %v", err)
 			}
@@ -890,7 +861,7 @@ func TestParseSYLTFrame_Truncated(t *testing.T) {
 			for n := 0; n <= len(frame); n++ {
 				// The capacity limit turns any read past the end into a panic.
 				got, _, err := parseSYLTFrame(frame[:n:n])
-				if wantErr := n <= len(tt.descriptor); (err != nil) != wantErr {
+				if wantErr := n < len(tt.descriptor); (err != nil) != wantErr {
 					t.Errorf("%d bytes: error = %v, wantErr %v", n, err, wantErr)
 				}
 				want := 0
@@ -1078,7 +1049,7 @@ func TestGetTextTerminator(t *testing.T) {
 	}
 }
 
-func TestSkipDescriptor(t *testing.T) {
+func TestFindTerminator(t *testing.T) {
 	tests := []struct {
 		name       string
 		data       []byte
@@ -1118,9 +1089,9 @@ func TestSkipDescriptor(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := skipDescriptor(tt.data, tt.pos, tt.terminator)
+			_, got := findTerminator(tt.data, tt.pos, tt.terminator)
 			if got != tt.want {
-				t.Errorf("skipDescriptor() = %v, want %v", got, tt.want)
+				t.Errorf("findTerminator() ends at %v, want %v", got, tt.want)
 			}
 		})
 	}
