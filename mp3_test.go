@@ -1,6 +1,7 @@
 package main
 
 import (
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -80,45 +81,58 @@ func TestProcessFiles_DirectoryInput(t *testing.T) {
 	}
 }
 
-func TestCheckMP3Input_Accepts(t *testing.T) {
+func TestCheckAudio(t *testing.T) {
+	const frame = "\xff\xfb\x90\x64" // 417 bytes
+	twoFrames := frame + strings.Repeat("\x00", 413) + frame
 	tests := []struct {
-		name    string
-		content string
+		name     string
+		content  string
+		untagged bool // whether the file is accepted
+		tagged   bool // whether it is accepted after an ID3 tag
 	}{
-		{"ID3 tag", string(minimalMP3Header)},
-		{"no tag", "\xff\xfb\x90\x64\x00\x00\x00\x00\x00\x00"},
-		{"junk before the first frame", "\x00\x00\x00\x00\x00\x00\x00\x00\xff\xfb\x90\x64"},
-		{"signature not at the start", "\x00RIFF\x00\x00\x00\x00"},
-		{"shorter than a signature", "RIF"},
-		{"empty", ""},
+		{"one frame", frame, true, true},
+		{"two frames", twoFrames, true, true},
+		{"two frames with padding in the first", "\xff\xfb\x92\x64" + strings.Repeat("\x00", 414) + frame, true, true},
+		{"junk before the first frame", "\x00junk" + twoFrames, true, true},
+		{"MPEG 2 frames", "\xff\xf3\x90\x00" + strings.Repeat("\x00", 257) + "\xff\xf3\x90\x00", true, true},
+		{"MPEG 2.5 frames", "\xff\xe3\x90\x00" + strings.Repeat("\x00", 518) + "\xff\xe3\x90\x00", true, true},
+		{"second frame in the wrong place", "x" + frame + strings.Repeat("\x00", 412) + frame, false, true},
+		{"frame too late", strings.Repeat("\x00", audioProbeSize) + twoFrames, false, true},
+		{"no frame", "\x00\x00\x00\x00", false, true},
+		{"empty", "", false, true},
+		{"too short", "\xff", false, true},
+		{"reserved version", "\xff\xeb\x90\x00", false, true},
+		{"Layer II", "\xff\xfd\x90\x00", false, true},
+		{"reserved sample rate", "\xff\xfb\x9c\x00", false, true},
+		{"invalid bitrate", "\xff\xfb\xf0\x00", false, true},
+		{"JPEG", "\xff\xd8\xff\xe0", false, true},
+		{"UTF-16 text", "\xff\xfea\x00", false, true},
+		{"signature not at the start", "\x00RIFF\x00\x00\x00\x00", false, true},
+		{"AIFF", "FORM\x00\x00\x00\x04AIFF", false, false},
+		{"WMA", "\x30\x26\xb2\x75\x8e\x66", false, false},
+		{"AAC", "\xff\xf1\x50\x80", false, false},
+		{"AAC in MPEG 2", "\xff\xf8\x50\x80", false, false},
+		{"FLAC", "fLaC\x00\x00\x00\x22", false, false},
 	}
-
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "song.mp3")
-			writeTestFile(t, path, tt.content)
-			if err := checkMP3Input(path); err != nil {
-				t.Errorf("checkMP3Input rejected the file: %v", err)
+			for _, prefix := range []string{"", makeTag(4, 0, "")} {
+				tag, audio, err := parseTag(strings.NewReader(prefix + tt.content))
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := tt.untagged
+				if prefix != "" {
+					want = tt.tagged
+				}
+				if err := checkAudio("song.mp3", tag, audio); (err == nil) != want {
+					t.Errorf("with a tag: %v, error = %v, want accepted: %v", prefix != "", err, want)
+				}
+				if rest, err := io.ReadAll(audio); err != nil || string(rest) != tt.content {
+					t.Errorf("with a tag: %v, the check changed the audio: %d bytes left, %v", prefix != "", len(rest), err)
+				}
 			}
 		})
-	}
-}
-
-func TestCheckMP3Input_LeavesPipeUnread(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "song.mp3")
-	makePipe(t, path)
-	// Read-write mode opens the pipe without waiting for a second process.
-	pipe, err := os.OpenFile(path, os.O_RDWR, 0)
-	if err != nil {
-		t.Fatalf("failed to open pipe: %v", err)
-	}
-	defer func() { _ = pipe.Close() }()
-	if _, err := pipe.WriteString("RIFF\x24\x00\x00\x00"); err != nil {
-		t.Fatalf("failed to write to pipe: %v", err)
-	}
-
-	if err := checkMP3Input(path); err != nil {
-		t.Errorf("checkMP3Input read from the pipe: %v", err)
 	}
 }
 

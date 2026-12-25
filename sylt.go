@@ -57,51 +57,71 @@ func normalizeLanguageCode(lang string) (string, error) {
 	return lower, nil
 }
 
-// parseLyrics detects format and parses lyrics file, sorted by timestamp as the ID3v2 spec asks of SYLT. It calls leftOut with the number of each line that it cannot read.
-func parseLyrics(content string, filename string, leftOut func(line int)) ([]LyricEntry, error) {
-	ext := strings.ToLower(filepath.Ext(filename))
+var lineEndRegexp = regexp.MustCompile(`\r\n?|\n`)
+
+// parseLyrics reads LRC, SRT or WebVTT, sorts the entries by time as the ID3v2 spec asks of SYLT, and calls leftOut with the number of each line that it cannot read.
+func parseLyrics(content string, leftOut func(line int)) ([]LyricEntry, error) {
+	lines, numbers := splitLines(content)
+	unreadable := false
+	report := func(line int) {
+		unreadable = true
+		leftOut(numbers[line-1])
+	}
 
 	var entries []LyricEntry
-	var err error
-	switch ext {
-	case ".lrc":
-		entries, err = parseLRC(content, leftOut)
-	case ".srt":
-		entries, err = parseSRT(content)
-	case ".vtt":
-		entries, err = parseVTT(content)
-	default:
-		return nil, fmt.Errorf("unsupported file format: %s (supported: .lrc, .srt, .vtt)", ext)
+	if srt, vtt := cueFormat(lines); srt || vtt {
+		entries = parseCues(lines, vtt, report)
+	} else {
+		entries = parseLRC(lines, report)
 	}
-	if err != nil {
-		return nil, err
+	if len(entries) == 0 && unreadable {
+		return nil, errors.New("no text with a valid time")
+	}
+	if len(entries) == 0 {
+		return nil, errNoLyrics
 	}
 
 	sort.SliceStable(entries, func(i, j int) bool { return entries[i].Ms < entries[j].Ms })
 	return entries, nil
 }
 
+// joinedFileRegex finds a second file that was joined without a line break, by its BOM and an LRC tag or time, a cue number, a cue time or a WebVTT header.
+var joinedFileRegex = regexp.MustCompile(`([^\x{FEFF}])\x{FEFF}+(\s*(?:\[\s*[\w#]+\s*:|\d+\s*$|(?:\d+\s+)?\d+:\d|WEBVTT(?:\s|$)))`)
+
+// splitLines returns the lines, with an empty line before a joined file, and the number that each of them has in the content.
+func splitLines(content string) (lines []string, numbers []int) {
+	for i, line := range lineEndRegexp.Split(strings.TrimPrefix(content, "\ufeff"), -1) {
+		for _, part := range strings.Split(joinedFileRegex.ReplaceAllString(line, "$1\n\n$2"), "\n") {
+			lines, numbers = append(lines, part), append(numbers, i+1)
+		}
+	}
+	return lines, numbers
+}
+
+const lrcTimestamp = `(\d+):(\d{1,2})(?:[.:](\d{1,3}))?`
+
+var (
+	lrcLeadingRegex = regexp.MustCompile(`^[\s\p{Z}\p{Cf}]*\[` + lrcTimestamp + `\]`)
+	// Square brackets without a fraction, as in "at [12:30]", are lyric text.
+	lrcMarksRegex  = regexp.MustCompile(`\s*(?:(?:\[\d+:\d{1,2}[.:]\d{1,3}\]|<` + lrcTimestamp + `>)\s*)+`)
+	lrcOffsetRegex = regexp.MustCompile(`(?i)\[\s*offset\s*:([^\]]*)\]`)
+	lrcVocalsRegex = regexp.MustCompile(`(?i)(?:^|\]\s*)\[\s*bg\s*:\s*[^\s\]]`)
+	// Tag values may contain one level of brackets, as in [ti:Song [Live]].
+	lrcMetadataRegex = regexp.MustCompile(`^(?:\[\s*[A-Za-z#]\w*\s*:(?:[^\[\]]|\[[^\[\]]*\])*\]\s*)+$`)
+)
+
 // parseLRC parses LRC format. Lines may contain one or more leading
 // timestamps such as [mm:ss], [mm:ss.xx] or [mm:ss:xx]; each timestamp
 // produces an entry pointing at the same text. Word marks such as
 // [mm:ss.xx] or <mm:ss.xx> are removed from the text. The [offset:ms] tag is
 // applied, and leftOut gets the numbers of the lines that cannot be parsed.
-func parseLRC(content string, leftOut func(line int)) ([]LyricEntry, error) {
-	const timestamp = `(\d+):(\d{1,2})(?:[.:](\d{1,3}))?`
-	leadingRegex := regexp.MustCompile(`^\[` + timestamp + `\]`)
-	// Square brackets without a fraction, as in "at [12:30]", are lyric text.
-	marksRegex := regexp.MustCompile(`\s*(?:(?:\[\d+:\d{1,2}[.:]\d{1,3}\]|<` + timestamp + `>)\s*)+`)
-	offsetRegex := regexp.MustCompile(`(?i)\[\s*offset\s*:([^\]]*)\]`)
-	// Tag values may contain one level of brackets, as in [ti:Song [Live]].
-	metadataRegex := regexp.MustCompile(`^(?:\[\s*[A-Za-z#]\w*\s*:(?:[^\[\]]|\[[^\[\]]*\])*\]\s*)+$`)
-
-	lines := regexp.MustCompile(`\r\n?|\n`).Split(strings.TrimPrefix(content, "\ufeff"), -1)
-
+func parseLRC(lines []string, leftOut func(line int)) []LyricEntry {
 	// The offset applies to the whole file, so it must be known before any timestamp is converted.
 	var offset int64
 	for i, line := range lines {
-		m := offsetRegex.FindStringSubmatch(line)
-		if m == nil || strings.TrimSpace(m[1]) == "" || !metadataRegex.MatchString(strings.TrimSpace(line)) {
+		line = visible(line)
+		m := lrcOffsetRegex.FindStringSubmatch(line)
+		if m == nil || strings.TrimSpace(m[1]) == "" || !lrcMetadataRegex.MatchString(line) {
 			continue
 		}
 		value, err := strconv.ParseInt(strings.ReplaceAll(m[1], " ", ""), 10, 32)
@@ -115,37 +135,40 @@ func parseLRC(content string, leftOut func(line int)) ([]LyricEntry, error) {
 	var entries []LyricEntry
 	for i, line := range lines {
 		line = strings.TrimSpace(line)
-		if line == "" || metadataRegex.MatchString(line) {
+		seen := visible(line)
+		// Unlike other tags, background vocals such as [bg:<00:01.20>oh] are lyrics.
+		if seen == "" || lrcMetadataRegex.MatchString(seen) && !lrcVocalsRegex.MatchString(lrcMarksRegex.ReplaceAllString(seen, "")) {
 			continue
 		}
 
 		var starts []uint32
-		valid, hasFraction := true, false
+		complete, hasFraction := true, false
 		for {
-			m := leadingRegex.FindStringSubmatch(line)
+			m := lrcLeadingRegex.FindStringSubmatch(line)
 			// After a timestamp with a fraction, one without it is lyric text, as in "[00:12.00][3:16] John".
 			if m == nil || hasFraction && m[3] == "" {
 				break
 			}
 			hasFraction = hasFraction || m[3] != ""
 			ms, ok := lrcMilliseconds(m[1], m[2], m[3], offset)
-			valid = valid && ok
-			starts = append(starts, ms)
+			if ok {
+				starts = append(starts, ms)
+			}
+			complete = complete && ok
 			line = strings.TrimSpace(line[len(m[0]):])
 		}
 
-		text := strings.TrimSpace(marksRegex.ReplaceAllStringFunc(line, func(marks string) string {
+		text := strings.TrimSpace(lrcMarksRegex.ReplaceAllStringFunc(line, func(marks string) string {
 			if strings.ContainsAny(marks, " \t") {
 				return " "
 			}
 			return ""
 		}))
-		if len(starts) > 0 && text == "" {
+		if visible(text) == "" && (len(starts) > 0 || !complete) {
 			continue
 		}
-		if len(starts) == 0 || !valid {
+		if len(starts) == 0 || !complete {
 			leftOut(i + 1)
-			continue
 		}
 
 		for _, ms := range starts {
@@ -153,21 +176,21 @@ func parseLRC(content string, leftOut func(line int)) ([]LyricEntry, error) {
 		}
 	}
 
-	if len(entries) == 0 {
-		return nil, fmt.Errorf("no valid LRC entries found")
-	}
-	return entries, nil
+	return entries
 }
 
 // lrcMilliseconds converts the digits of an LRC timestamp to milliseconds.
 // A positive offset makes lyrics appear sooner. The result is clamped at 0;
-// ok is false if it does not fit in a uint32.
+// ok is false if it does not fit in a uint32 or has more than 59 seconds.
 func lrcMilliseconds(minutes, seconds, fraction string, offset int64) (ms uint32, ok bool) {
 	m, err := strconv.ParseInt(minutes, 10, 32)
 	if err != nil {
 		return 0, false
 	}
 	s, _ := strconv.ParseInt(seconds, 10, 64)
+	if s > 59 {
+		return 0, false
+	}
 	f, _ := strconv.ParseInt((fraction + "000")[:3], 10, 64)
 
 	total := max((m*60+s)*1000+f-offset, 0)
@@ -175,120 +198,6 @@ func lrcMilliseconds(minutes, seconds, fraction string, offset int64) (ms uint32
 		return 0, false
 	}
 	return uint32(total), true
-}
-
-// parseSRT parses SRT subtitle format
-func parseSRT(content string) ([]LyricEntry, error) {
-	var entries []LyricEntry
-
-	// Split content into blocks separated by double newlines
-	blocks := regexp.MustCompile(`\n\s*\n`).Split(content, -1)
-	timeRegex := regexp.MustCompile(`(\d{1,2}):(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*\d{1,2}:\d{2}:\d{2}[,.]\d{3}`)
-
-	for _, block := range blocks {
-		lines := strings.Split(strings.TrimSpace(block), "\n")
-		if len(lines) < 3 {
-			continue
-		}
-
-		// Find the timestamp line
-		var timeMatch []string
-		var textLines []string
-		for i, line := range lines {
-			if timeMatch = timeRegex.FindStringSubmatch(line); timeMatch != nil {
-				// Collect text lines after timestamp
-				textLines = lines[i+1:]
-				break
-			}
-		}
-
-		if timeMatch == nil || len(textLines) == 0 {
-			continue
-		}
-
-		hours, _ := strconv.Atoi(timeMatch[1])
-		minutes, _ := strconv.Atoi(timeMatch[2])
-		seconds, _ := strconv.Atoi(timeMatch[3])
-		milliseconds, _ := strconv.Atoi(timeMatch[4])
-
-		text := cleanSRTText(textLines)
-		if text == "" {
-			continue
-		}
-
-		totalMs := uint32((hours*3600+minutes*60+seconds)*1000 + milliseconds)
-		entries = append(entries, LyricEntry{Text: text, Ms: totalMs})
-	}
-
-	if len(entries) == 0 {
-		return nil, fmt.Errorf("no valid SRT entries found")
-	}
-	return entries, nil
-}
-
-// parseVTT parses WebVTT format. Timestamps may be either mm:ss.mmm or
-// hh:mm:ss.mmm and any amount of whitespace is permitted around the
-// '-->' separator. The optional WEBVTT header line is skipped if present.
-func parseVTT(content string) ([]LyricEntry, error) {
-	var entries []LyricEntry
-	lines := strings.Split(content, "\n")
-
-	start := 0
-	for i, line := range lines {
-		if strings.HasPrefix(strings.TrimSpace(line), "WEBVTT") {
-			start = i + 1
-			break
-		}
-	}
-
-	// Capture groups: 1=h? (optional), 2=mm, 3=ss, 4=mmm. End side ignored.
-	// Per the WebVTT spec, minutes and seconds are exactly 2 digits and
-	// milliseconds are exactly 3 digits; hours (when present) may be any
-	// length.
-	vttRegex := regexp.MustCompile(`(?:(\d+):)?(\d{2}):(\d{2})\.(\d{3})\s*-->\s*(?:\d+:)?\d{2}:\d{2}\.\d{3}`)
-
-	for i := start; i < len(lines); i++ {
-		line := strings.TrimSpace(lines[i])
-		matches := vttRegex.FindStringSubmatch(line)
-		if len(matches) != 5 {
-			continue
-		}
-
-		hours := 0
-		if matches[1] != "" {
-			hours, _ = strconv.Atoi(matches[1])
-		}
-		minutes, _ := strconv.Atoi(matches[2])
-		seconds, _ := strconv.Atoi(matches[3])
-		milliseconds, _ := strconv.Atoi(matches[4])
-
-		text := ""
-		j := i + 1
-		for ; j < len(lines); j++ {
-			nextLine := strings.TrimSpace(lines[j])
-			if nextLine == "" {
-				break
-			}
-			if text != "" {
-				text += " "
-			}
-			text += nextLine
-		}
-		i = j // skip past consumed text lines so they aren't re-scanned
-
-		text = cleanVTTText(text)
-		if text == "" {
-			continue
-		}
-
-		totalMs := uint32((hours*3600+minutes*60+seconds)*1000 + milliseconds)
-		entries = append(entries, LyricEntry{Text: text, Ms: totalMs})
-	}
-
-	if len(entries) == 0 {
-		return nil, fmt.Errorf("no valid VTT entries found")
-	}
-	return entries, nil
 }
 
 // buildSYLT creates a SYLT frame payload with UTF-8 text, which only ID3v2.4 defines.
@@ -353,9 +262,6 @@ func processFiles(mp3File, lyricsFile string, opts options) error {
 	if _, err := os.Stat(mp3File); os.IsNotExist(err) {
 		return fmt.Errorf("MP3 file not found: %s", mp3File)
 	}
-	if err := checkMP3Input(mp3File); err != nil {
-		return err
-	}
 	if _, err := os.Stat(lyricsFile); os.IsNotExist(err) {
 		return fmt.Errorf("lyrics file not found: %s", lyricsFile)
 	}
@@ -372,11 +278,11 @@ func processFiles(mp3File, lyricsFile string, opts options) error {
 	}
 
 	// Parse lyrics
-	entries, err := parseLyrics(text, lyricsFile, func(line int) {
+	entries, err := parseLyrics(text, func(line int) {
 		opts.msg.leaveOut("line %d of %s cannot be read and is left out", line, lyricsFile)
 	})
 	if err != nil {
-		return fmt.Errorf("failed to parse lyrics: %v", err)
+		return fmt.Errorf("%w in %s", err, lyricsFile)
 	}
 
 	if opts.inPlace {
@@ -399,7 +305,7 @@ func processFiles(mp3File, lyricsFile string, opts options) error {
 	defer func() { _ = src.Close() }()
 
 	// Build the whole tag before touching the output path
-	newTag, audio, err := addLyrics(src, entries, opts)
+	newTag, audio, err := addLyrics(mp3File, src, entries, opts)
 	if err != nil {
 		return err
 	}
@@ -430,11 +336,14 @@ func chooseOutputPath(mp3File string, opts options) (string, error) {
 	return opts.output, nil
 }
 
-// addLyrics reads the tag of the MP3 file and returns the complete new tag with the lyrics, and the audio that follows it.
-func addLyrics(src io.Reader, entries []LyricEntry, opts options) (newTag []byte, audio io.Reader, err error) {
-	tag, audio, err := parseTag(src)
+// addLyrics reads the tag of the MP3 file at path and returns the complete new tag with the lyrics, and the audio that follows it.
+func addLyrics(path string, src io.Reader, entries []LyricEntry, opts options) (newTag []byte, audio io.Reader, err error) {
+	tag, body, err := parseTag(src)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to read ID3 tag: %v", err)
+	}
+	if err := checkAudio(path, tag, body); err != nil {
+		return nil, nil, err
 	}
 
 	// Build SYLT payload
@@ -452,7 +361,7 @@ func addLyrics(src io.Reader, entries []LyricEntry, opts options) (newTag []byte
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to build ID3 tag: %v", err)
 	}
-	return newTag, audio, nil
+	return newTag, body, nil
 }
 
 // contentTypeError is the content type of a SYLT frame that contains something else than lyrics, such as chords.
@@ -674,16 +583,18 @@ func noFrameError(mp3File string, unreadable bool) error {
 
 // readSYLTFrames returns all SYLT frames in the MP3 file and the version of the tag, as far as it can read a damaged tag.
 func readSYLTFrames(mp3File string, msg *messages) (sylt [][]byte, version byte, err error) {
-	if err := checkMP3Input(mp3File); err != nil {
-		return nil, 0, err
-	}
 	f, err := os.Open(mp3File)
 	if err != nil {
 		return nil, 0, fmt.Errorf("failed to open MP3 file: %v", err)
 	}
 	defer func() { _ = f.Close() }()
 
-	tag, _, damage := parseTag(f)
+	tag, audio, damage := parseTag(f)
+	if damage == nil {
+		if err := checkAudio(mp3File, tag, audio); err != nil {
+			return nil, 0, err
+		}
+	}
 	for frame, rest := nextFrame(tag.frames, tag.version); frame != nil; frame, rest = nextFrame(rest, tag.version) {
 		if string(frame[:4]) == "SYLT" {
 			sylt = append(sylt, frame)

@@ -61,6 +61,7 @@ func TestBatch(t *testing.T) {
 		"bad lyrics.mp3",
 		"bad song.mp3", "bad song.lrc",
 		"cover.jpg",
+		"empty.mp3",
 		"none.mp3",
 		"old - sylt.mp3", "old - sylt.lrc",
 		"two.mp3", "two.srt", "two.vtt",
@@ -69,6 +70,7 @@ func TestBatch(t *testing.T) {
 	)
 	writeTestFile(t, filepath.Join(dir, "bad lyrics.lrc"), "no timestamp")
 	writeTestFile(t, filepath.Join(dir, "bad song.mp3"), "RIFF....WAVE")
+	writeTestFile(t, filepath.Join(dir, "empty.lrc"), "")
 	for _, name := range []string{"folder.mp3", "vtt.lrc"} {
 		if err := os.Mkdir(filepath.Join(dir, name), 0755); err != nil {
 			t.Fatal(err)
@@ -84,15 +86,16 @@ func TestBatch(t *testing.T) {
 		".hidden.mp3: skipped, no lyrics\n"+
 		"all.mp3"+added+
 		"Error: bad lyrics.mp3: line 1 of "+badLyrics+" cannot be read and is left out\n"+
-		"Error: bad lyrics.mp3: failed to parse lyrics: no valid LRC entries found\n"+
+		"Error: bad lyrics.mp3: no text with a valid time in "+badLyrics+"\n"+
 		"Error: bad song.mp3: not an MP3 file: "+filepath.Join(dir, "bad song.mp3")+" (detected format: WAV (RIFF))\n"+
+		"empty.mp3: skipped, no lyrics found in "+filepath.Join(dir, "empty.lrc")+"\n"+
 		"folder.mp3: skipped, not a file\n"+
 		"none.mp3: skipped, no lyrics\n"+
 		"old - sylt.mp3: skipped, existing output\n"+
 		"two.mp3"+added+
 		"upper.MP3"+added+
 		"vtt.mp3"+added+
-		"added: 6, skipped: 4, failed: 2\n",
+		"added: 6, skipped: 5, failed: 2\n",
 		exitIncomplete, "-it's one.mp3", "...dots.mp3", "all.mp3", "two.mp3", "upper.MP3", "vtt.mp3")
 
 	checkBatchLyrics(t, dir, "-it's one.mp3", "-it's one.lrc")

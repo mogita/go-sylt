@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -230,48 +231,150 @@ func TestParseLRC(t *testing.T) {
 		},
 		{
 			name:    "one of several timestamps too large",
-			content: "[00:01.00][71583:00.00]Dropped\n[00:02.00]Kept",
-			want:    []LyricEntry{{Text: "Kept", Ms: 2000}},
+			content: "[00:01.00][71583:00.00]One\n[00:02.00]Two",
+			want:    []LyricEntry{{Text: "One", Ms: 1000}, {Text: "Two", Ms: 2000}},
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := parseLRC(tt.content, func(int) {})
+			got, err := parseLyrics(tt.content, func(int) {})
 			if (err != nil) != tt.wantErr {
-				t.Errorf("parseLRC() error = %v, wantErr %v", err, tt.wantErr)
+				t.Errorf("parseLyrics() error = %v, wantErr %v", err, tt.wantErr)
 				return
 			}
 			if !reflect.DeepEqual(got, tt.want) {
-				t.Errorf("parseLRC() = %v, want %v", got, tt.want)
+				t.Errorf("parseLyrics() = %v, want %v", got, tt.want)
 			}
 		})
 	}
 }
 
-func TestParseLRC_LeftOut(t *testing.T) {
+func TestParseLyrics_LeftOut(t *testing.T) {
+	const srt = "1\n00:00:01,000 --> 00:00:02,000\nOne\n\n"
 	tests := []struct {
 		name    string
 		content string
-		want    []int
+		want    []LyricEntry
+		leftOut []int
 	}{
-		{"parsed", "[00:01.00]A\r\n[0:02]B", nil},
-		{"blank and textless lines", "\n[00:01.00]A\n  \n[00:02.00]\n[00:03.00] <00:03.00>\n", nil},
-		{"metadata", "\ufeff[ar:Name]\n[length:03:20]\n[ti:Song [Live]]\n[al:A] [by:B]\n[offset:]\n[offset:+500]\n[#:note]\n[00:01.00]A", nil},
-		{"lines that cannot be parsed", "[00:01.00]A\n\nplain text\n[Chorus]\n[00:xx]B\n[71583:00.00]C\n[00:01.0000]D\n[ar:Name][00:02.00]E [Live]", []int{3, 4, 5, 6, 7, 8}},
-		{"invalid offset", "[00:01.00]A\n[offset:soon]", []int{2}},
-		{"offset pushes a line past the limit", "[offset:-1]\n[00:01.00]A\n[71582:47.295]B", []int{3}},
+		{"LRC", "[00:01.00]A\r\n[0:02]B", []LyricEntry{{"A", 1000}, {"B", 2000}}, nil},
+		{"LRC blank and textless lines", "\n[00:01.00]A\n  \n[00:02.00]\n[00:03.00] <00:03.00>\n", []LyricEntry{{"A", 1000}}, nil},
+		{"LRC metadata", "\ufeff[ar:Name]\n[length:03:20]\n[ti:Song [Live]]\n[al:A] [by:B]\n[offset:]\n[offset:+500]\n[#:note]\n[00:01.00]A", []LyricEntry{{"A", 500}}, nil},
+		{"LRC lines that cannot be read", "[00:01.00]A\n\nplain text\n[Chorus]\n[00:xx]B\n[71583:00.00]C\n[00:01.0000]D\n[ar:Name][00:02.00]E [Live]", []LyricEntry{{"A", 1000}}, []int{3, 4, 5, 6, 7, 8}},
+		{"LRC more than 59 seconds", "[00:01.00]A\n[00:75.00]B\n[00:02.00][00:60.00]C", []LyricEntry{{"A", 1000}, {"C", 2000}}, []int{2, 3}},
+		{"LRC invalid offset", "[00:01.00]A\n[offset:soon]", []LyricEntry{{"A", 1000}}, []int{2}},
+		{"LRC background vocals", "[00:01.00]A\n[bg:<00:01.20>oh]\n[00:02.00]B", []LyricEntry{{"A", 1000}, {"B", 2000}}, []int{2}},
+		{"LRC other background vocals", "[00:01.00]A\n[ar:B] [bg: <00:01.20>oh]\n[BG:oh <00:01.20>yeah]\n[bg:oh]\n[bg:]\n[bg:<00:01.20>]", []LyricEntry{{"A", 1000}}, []int{2, 3, 4}},
+		{"LRC tags with times", "[ti:John <3:16>]\n[ti:<3:16>]\n[offset:<00:01>]\n[00:01.00]A", []LyricEntry{{"A", 1000}}, []int{3}},
+		{"LRC with one cue time", "[00:01.00]A\n00:00:02,000 --> 00:00:03,000\n[00:03.00]B", []LyricEntry{{"A", 1000}, {"B", 3000}}, []int{2}},
+		{"LRC title with brackets", "[ti:Song [bg:oh]]\n[00:01.00]A\n\ufeff\n[00:02.00]B", []LyricEntry{{"A", 1000}, {"B", 2000}}, nil},
+		{"LRC marks at the end of a line", "\u202b[offset:500]\u202c\n[ti:Title]\u200f\n[00:01.00]\u202bA\u202c", []LyricEntry{{"\u202bA\u202c", 500}}, nil},
+		{"LRC files joined without a line break", "[00:03.00]One\ufeff[00:05.00]Two\nlost\ufeff[ti:Title]\n[00:07.00]Three\ufeff7 up\ufeff[Chorus]", []LyricEntry{{"One", 3000}, {"Two", 5000}, {"Three\ufeff7 up\ufeff[Chorus]", 7000}}, []int{2}},
+		{"LRC invisible text", "[00:01.00]A\n[00:02.00]\u200f\n[00:03.00] \u200b <00:03.00>", []LyricEntry{{"A", 1000}}, nil},
+		{"LRC and an invalid cue time", "00:00:02 --> 00:00:03\n[00:03.00]A", []LyricEntry{{"A", 3000}}, []int{1}},
+		{"LRC that only starts like WebVTT", "WEBVTT2LRC by x\n[00:01.00]A", []LyricEntry{{"A", 1000}}, []int{1}},
+		{"LRC invisible characters", "[00:01.00]A\n\ufeff[ar:Name]\n\ufeff[00:02.00]B\n\u200b[00:03.00]C", []LyricEntry{{"A", 1000}, {"B", 2000}, {"C", 3000}}, nil},
+		{"LRC text with an arrow", "[ti:Title]\n2 --> 3\n[00:01.00]A", []LyricEntry{{"A", 1000}}, []int{2}},
+		{"LRC offset pushes a line past the limit", "[offset:-1]\n[00:01.00]A\n[71582:47.295]B", []LyricEntry{{"A", 1001}}, []int{3}},
+
+		{"SRT without numbers", "00:00:01,000 --> 00:00:02,000\nOne\n\n00:00:03,000 --> 00:00:04,000\nTwo", []LyricEntry{{"One", 1000}, {"Two", 3000}}, nil},
+		{"SRT cue without text", srt + "2\n00:00:03,000 --> 00:00:04,000\n\n3\n\n", []LyricEntry{{"One", 1000}}, nil},
+		{"SRT invalid time", srt + "2\n00:00:0x,000 --> 00:00:04,000\nTwo\n\n3\n00:99:00,000 --> 00:99:04,000\nThree\n\n4\n00:00:60,000 --> 00:01:04,000\nFour", []LyricEntry{{"One", 1000}, {"Three", 5940000}}, []int{6, 14}},
+		{"SRT brackets after an invalid time", "00:00:0x,000 --> 00:00:02,000\n[3:16] John\n\n00:00:03,000 --> 00:00:04,000\nTwo", []LyricEntry{{"Two", 3000}}, []int{1}},
+		{"SRT invalid end time", "1\n00:00:01,000 --> 00:00:0x,000\nOne\n\n2\n00:00:03,000 -->\nTwo", []LyricEntry{{"One", 1000}, {"Two", 3000}}, nil},
+		{"SRT negative time", srt + "2\n-00:00:01,000 --> 00:00:04,000\nTwo", []LyricEntry{{"One", 1000}}, []int{6}},
+		{"SRT time that does not fit", srt + "2\n1194:00:00,000 --> 1194:00:01,000\nTwo\n\n3\n99999999999:00:00,000 --> 99999999999:00:01,000\nThree", []LyricEntry{{"One", 1000}}, []int{6, 10}},
+		{"SRT text after an empty line", srt + "more text\nand more\n\n2\n00:00:03,000 --> 00:00:04,000\nTwo", []LyricEntry{{"One", 1000}, {"Two", 3000}}, []int{5, 6}},
+		{"SRT text before a time", srt + "lost\n00:00:03,000 --> 00:00:04,000\nTwo", []LyricEntry{{"One", 1000}, {"Two", 3000}}, []int{5}},
+		{"SRT text before a number and an empty line", srt + "lost\n2\n\n00:00:03,000 --> 00:00:04,000\nTwo", []LyricEntry{{"One", 1000}, {"Two", 3000}}, []int{5}},
+		{"SRT number and time in one line", srt + "2 00:00:03,000 --> 00:00:04,000\nTwo\n3 00:00:05,000 --> 00:00:06,000\nThree", []LyricEntry{{"One", 1000}, {"Two", 3000}, {"Three", 5000}}, nil},
+		{"SRT with as many LRC times", "00:00:01,000 --> 00:00:02,000\n[00:09.00]One", []LyricEntry{{"[00:09.00]One", 1000}}, nil},
+		{"SRT number or hours", srt + "01 05:10,500 --> 01:05:12,000\nTwo\n\n1 05:10,500 --> 1 05:12,000\nThree\n\n4 01:05:10,500 --> 01:05:12,000\nFour", []LyricEntry{{"One", 1000}, {"Four", 3910500}}, []int{5, 8}},
+		{"SRT broken times without empty lines", srt + "00;00;05,000 --> 00;00;06,000\nTwo\n3\n00.00.07,000 --> 00.00.08,000\nThree\n9.000 --> 10.000\nFour\nx00:00:11,000 --> 00:00:12,000\nFive\n00:00:13,000 -> 00:00:14,000\nSix\n00:xx:xx,xxx --> 00:00:16,000\nSeven", []LyricEntry{{"One", 1000}}, []int{5, 8, 10, 12, 14, 16}},
+		{"SRT text after the time", "1\n00:00:01,000 --> 00:00:02,000 One\n\n2\n00:00:03,000 --> 00:00:04,000 1999\nTwo\n\n3\n00:00:05,000 --> 00:00:06,000 X1:100 X2:200 Y1:10 Y2:20\nThree\n\n4\n00:00:07,000 --> 01 05:12,000\nFour", []LyricEntry{{"Two", 3000}, {"Three", 5000}, {"Four", 7000}}, []int{2, 5}},
+		{"SRT text directly after the time", "00:00:01,000 --> 00:00:02,000One\n\n00:00:03,000 --> 00:00:04,000<i>Two</i>\n\n00:00:05,000 --> 00:00:06,000\u00a0Three\n\n00:00:07,000 --> 00:00:08,000 Bob:Four\n\n00:00:09,000 --> 00:00:10,000 ...\n\n00:00:11,000 --> 00:00:12,000\u266a\nSix", []LyricEntry{{"Six", 11000}}, []int{1, 3, 5, 7, 9, 11}},
+		{"SRT damaged end times", "00:00:01,000 --> 00:00:02, 000\nOne\n\n00:00:03,000 --> 00:00:0x,000\nTwo\n\n00:00:05,000 --> -00:00:06,000\nThree\n\n00:00:07,000 -->\nFour", []LyricEntry{{"One", 1000}, {"Two", 3000}, {"Three", 5000}, {"Four", 7000}}, nil},
+		{"SRT text that looks like a time", srt + "2\n00:00:03,000 --> 00:00:04,000\nA1: this --> that\n12:30:45.123 go\n2 things: this --> that", []LyricEntry{{"One", 1000}, {"A1: this --> that 12:30:45.123 go 2 things: this --> that", 3000}}, nil},
+		{"SRT invisible lines and text", srt + "lost\n\u200f\nlost too\n\n2\n00:00:03,000 --> 00:00:04,000\n\u200f\n\n3\n00:00:05,000 --> 00:00:06,000\n\ufeff\nThree", []LyricEntry{{"One", 1000}, {"\ufeff Three", 5000}}, []int{5, 7}},
+		{"SRT files joined without a line break", "1\n00:00:01,000 --> 00:00:02,000\nOne\ufeff1\n00:00:03,000 --> 00:00:04,000\nTwo\ufeffWEBVTT\n\n00:05.000 --> 00:06.000\nThree\ufeff00:00:07,000 --> 00:00:08,000\nFour\ufefflost\n\nlost", []LyricEntry{{"One", 1000}, {"Two", 3000}, {"Three", 5000}, {"Four\ufefflost", 7000}}, []int{11}},
+		{"SRT and WebVTT joined", srt + "\ufeffWEBVTT - title\n\n00:00:03.000 --> 00:00:04.000\nTwo", []LyricEntry{{"One", 1000}, {"Two", 3000}}, nil},
+		{"SRT direction marks and wide spaces", srt + "\u202a2\u202c\n\u202a00:00:03,000 --> 00:00:04,000\u202c\n\u202bTwo\u202c\n\n\u00a03\n\u300000:00:05,000 --> 00:00:06,000\nThree", []LyricEntry{{"One", 1000}, {"\u202bTwo\u202c", 3000}, {"Three", 5000}}, nil},
+		{"SRT file with an empty line after its BOM", srt + "\ufeff\n1\n00:00:03,000 --> 00:00:04,000\nTwo\n\n\ufeff\n\n1\n00:00:05,000 --> 00:00:06,000\nThree", []LyricEntry{{"One", 1000}, {"Two", 3000}, {"Three", 5000}}, nil},
+		{"SRT invisible characters", srt + "\ufeff2\n00:00:03,000 --> 00:00:04,000\nTwo\n\n3\n\u200b00:00:05,000 --> 00:00:06,000\nThree\n\u200b\nFour", []LyricEntry{{"One", 1000}, {"Two", 3000}, {"Three \u200b Four", 5000}}, nil},
+		{"SRT text before the number", "text\n1\n00:00:01,000 --> 00:00:02,000\nOne", []LyricEntry{{"One", 1000}}, []int{1}},
+		{"SRT without empty lines", "1\n00:00:01,000 --> 00:00:02,000\nOne\n2\n00:00:03,000 --> 00:00:04,000\nTwo\n00:00:05,000 --> 00:00:06,000\n7", []LyricEntry{{"One", 1000}, {"Two", 3000}, {"7", 5000}}, nil},
+		{"SRT number as text after an empty line", srt + "1999\n\n2\n00:00:03,000 --> 00:00:04,000\nTwo", []LyricEntry{{"One", 1000}, {"Two", 3000}}, []int{5}},
+		{"SRT number as text before the number", srt + "1999\n2\n00:00:03,000 --> 00:00:04,000\nTwo", []LyricEntry{{"One", 1000}, {"Two", 3000}}, []int{5}},
+		{"SRT empty line after the number", srt + "2\n\n00:00:03,000 --> 00:00:04,000\nTwo", []LyricEntry{{"One", 1000}, {"Two", 3000}}, nil},
+		{"SRT position tags", "1\n00:00:01,000 --> 00:00:02,000\n{\\an8}One {\\i1}two{\\i0} {three}", []LyricEntry{{"One two {three}", 1000}}, nil},
+		{"SRT text with an arrow", "1\n00:00:01,000 --> 00:00:02,000\nGo --> there\n1 --> 2 go", []LyricEntry{{"Go --> there 1 --> 2 go", 1000}}, nil},
+
+		{"WebVTT sections", "WEBVTT - title\nKind: captions\n\nNOTE\na comment\n\nSTYLE\n::cue { color: red }\n\nREGION\nid:fred\n\nname\n00:01.000 --> 00:02.000 align:start\nOne", []LyricEntry{{"One", 1000}}, nil},
+		{"WebVTT empty line before the header", "\n\nWEBVTT\n\n00:00:01.000 --> 00:00:02.000\n<v Bob>One &amp; two", []LyricEntry{{"One & two", 1000}}, nil},
+		{"WebVTT invalid time first", "00:0x.000 --> 00:02.000\nOne\n\n00:03.000 --> 00:04.000\n<v Bob>Two", []LyricEntry{{"Two", 3000}}, []int{1}},
+		{"WebVTT marks after the header and before the arrow", "\u202aWEBVTT\u202c\n\n00:00:01.000\u200e --> 00:00:02.000 position: 50% align:start\n<v Bob>One", []LyricEntry{{"One", 1000}}, nil},
+		{"WebVTT files joined", "WEBVTT\n\n00:01.000 --> 00:02.000\nOne\n\n\ufeffWEBVTT\n\nname\n00:03.000 --> 00:04.000\nTwo", []LyricEntry{{"One", 1000}, {"Two", 3000}}, nil},
+		{"WebVTT number and time in one line", "WEBVTT\n\n2 00:03.000 --> 00:04.000 align:start position:10%,line-left\nOne\n\n3 00:05.000 --> 00:06.000\u202c\nTwo", []LyricEntry{{"One", 3000}, {"Two", 5000}}, nil},
+		{"WebVTT file with an empty line after its BOM", "00:01.000 --> 00:02.000\nOne\n\n\ufeff\nWEBVTT\n\n00:03.000 --> 00:04.000\nTwo", []LyricEntry{{"One", 1000}, {"Two", 3000}}, nil},
+		{"WebVTT header with LRC lines", "WEBVTT\ttitle\n[00:01.00]A\n[00:02.00]B\n00:03.000 --> 00:04.000\nThree", []LyricEntry{{"Three", 3000}}, []int{2, 3}},
+		{"WebVTT text without a time", "WEBVTT\n\n00:01.000 --> 00:02.000\nOne\n\nlost\n", []LyricEntry{{"One", 1000}}, []int{6}},
+		{"WebVTT header before the first cue", "WEBVTT\n00:01.000 --> 00:02.000\nOne", []LyricEntry{{"One", 1000}}, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var got []int
-			if _, err := parseLRC(tt.content, func(line int) { got = append(got, line) }); err != nil {
-				t.Fatalf("parseLRC() error = %v", err)
+			var leftOut []int
+			got, err := parseLyrics(tt.content, func(line int) { leftOut = append(leftOut, line) })
+			if err != nil {
+				t.Fatalf("parseLyrics() error = %v", err)
 			}
 			if !slices.Equal(got, tt.want) {
-				t.Errorf("lines left out = %v, want %v", got, tt.want)
+				t.Errorf("parseLyrics() = %v, want %v", got, tt.want)
+			}
+			if !slices.Equal(leftOut, tt.leftOut) {
+				t.Errorf("lines left out = %v, want %v", leftOut, tt.leftOut)
 			}
 		})
+	}
+}
+
+// Text with a tag and an entity shows which rules were used.
+func TestParseLyrics_Format(t *testing.T) {
+	const text = "\n<c>a</c> &amp; <u>b</u>"
+	const lrc, srt, vtt = "<c>a</c> &amp; <u>b</u>", "<c>a</c> &amp; b", "a & b"
+	for content, want := range map[string]string{
+		"[00:01.00]" + text[1:]:                              lrc,
+		"00:00:01,000 --> 00:00:02,000" + text:               srt,
+		"00:00:01.000 --> 00:00:02.000" + text:               srt,
+		"\r\n 1\r\n0:00:01.000-->0:00:02.000" + text:         srt,
+		"00:01.000 --> 00:02.000" + text:                     vtt,
+		"WEBVTT\n\n00:00:01.000 --> 00:00:02.000" + text:     vtt,
+		"\ufeffWEBVTT\n\n00:00:01.000 --> 00:00:02.0" + text: vtt,
+		"WEBVTT\n\n00:00:01.0 --> 00:00:02.000" + text:       "",
+	} {
+		got, err := parseLyrics(content, func(int) {})
+		if want == "" {
+			if err == nil {
+				t.Errorf("%q: got %v, want an error", content, got)
+			}
+			continue
+		}
+		if err != nil || len(got) != 1 || got[0].Text != want || got[0].Ms != 1000 {
+			t.Errorf("%q: got %v, %v, want %q", content, got, err, want)
+		}
+	}
+}
+
+func TestParseLyrics_Empty(t *testing.T) {
+	for _, content := range []string{"", "\ufeff", " \r\n\n", "[ti:Title]\n[00:01.00]\n", "WEBVTT\n", "1\n00:00:01,000 --> 00:00:02,000\n"} {
+		if got, err := parseLyrics(content, func(int) {}); !errors.Is(err, errNoLyrics) {
+			t.Errorf("%q: got %v, %v, want %v", content, got, err, errNoLyrics)
+		}
+	}
+	for _, content := range []string{"plain text", "WEBVTT\n[00:01.00]A", "1\n00:00:01 --> 00:00:02\n[3:16] John\n\n2\n00:00:03 --> 00:00:04\nTwo"} {
+		if got, err := parseLyrics(content, func(int) {}); err == nil || errors.Is(err, errNoLyrics) {
+			t.Errorf("%q: got %v, %v, want an error about the times", content, got, err)
+		}
 	}
 }
 
@@ -402,13 +505,13 @@ Both`,
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := parseSRT(tt.content)
+			got, err := parseLyrics(tt.content, func(int) {})
 			if (err != nil) != tt.wantErr {
-				t.Errorf("parseSRT() error = %v, wantErr %v", err, tt.wantErr)
+				t.Errorf("parseLyrics() error = %v, wantErr %v", err, tt.wantErr)
 				return
 			}
 			if !reflect.DeepEqual(got, tt.want) {
-				t.Errorf("parseSRT() = %v, want %v", got, tt.want)
+				t.Errorf("parseLyrics() = %v, want %v", got, tt.want)
 			}
 		})
 	}
@@ -493,14 +596,17 @@ Line one`,
 			wantErr: false,
 		},
 		{
-			name: "VTT body containing timestamp-like text is not re-parsed",
+			name: "VTT invalid time is not taken as text",
 			content: `WEBVTT
 
 00:01.000 --> 00:02.000
 00:99.999 --> 00:50.000
-followup line`,
+Line one
+
+00:03.000 --> 00:04.000
+Line two`,
 			want: []LyricEntry{
-				{Text: "00:99.999 --> 00:50.000 followup line", Ms: 1000},
+				{Text: "Line two", Ms: 3000},
 			},
 			wantErr: false,
 		},
@@ -575,36 +681,13 @@ Line three`,
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := parseVTT(tt.content)
+			got, err := parseLyrics(tt.content, func(int) {})
 			if (err != nil) != tt.wantErr {
-				t.Errorf("parseVTT() error = %v, wantErr %v", err, tt.wantErr)
+				t.Errorf("parseLyrics() error = %v, wantErr %v", err, tt.wantErr)
 				return
 			}
 			if !reflect.DeepEqual(got, tt.want) {
-				t.Errorf("parseVTT() = %v, want %v", got, tt.want)
-			}
-		})
-	}
-}
-
-func TestParseLyrics(t *testing.T) {
-	tests := []struct {
-		name     string
-		content  string
-		filename string
-		wantErr  bool
-	}{
-		{"LRC file", "[00:12.34]Test", "test.lrc", false},
-		{"SRT file", "1\n00:00:12,340 --> 00:00:15,000\nTest", "test.srt", false},
-		{"VTT file", "WEBVTT\n\n00:12.340 --> 00:15.000\nTest", "test.vtt", false},
-		{"unsupported format", "content", "test.txt", true},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			_, err := parseLyrics(tt.content, tt.filename, func(int) {})
-			if (err != nil) != tt.wantErr {
-				t.Errorf("parseLyrics() error = %v, wantErr %v", err, tt.wantErr)
+				t.Errorf("parseLyrics() = %v, want %v", got, tt.want)
 			}
 		})
 	}
@@ -621,40 +704,35 @@ func TestParseLyricsSortsByTimestamp(t *testing.T) {
 	equalWant = append(equalWant, LyricEntry{Text: "Last", Ms: 20000})
 
 	tests := []struct {
-		name     string
-		content  string
-		filename string
-		want     []LyricEntry
+		name    string
+		content string
+		want    []LyricEntry
 	}{
 		{
-			name:     "LRC repeated timestamps",
-			content:  "[00:10.00][00:50.00]Chorus\n[00:20.00]Verse",
-			filename: "test.lrc",
-			want:     []LyricEntry{{Text: "Chorus", Ms: 10000}, {Text: "Verse", Ms: 20000}, {Text: "Chorus", Ms: 50000}},
+			name:    "LRC repeated timestamps",
+			content: "[00:10.00][00:50.00]Chorus\n[00:20.00]Verse",
+			want:    []LyricEntry{{Text: "Chorus", Ms: 10000}, {Text: "Verse", Ms: 20000}, {Text: "Chorus", Ms: 50000}},
 		},
 		{
-			name:     "SRT cues out of order",
-			content:  "1\n00:00:20,000 --> 00:00:25,000\nSecond\n\n2\n00:00:10,000 --> 00:00:15,000\nFirst",
-			filename: "test.srt",
-			want:     []LyricEntry{{Text: "First", Ms: 10000}, {Text: "Second", Ms: 20000}},
+			name:    "SRT cues out of order",
+			content: "1\n00:00:20,000 --> 00:00:25,000\nSecond\n\n2\n00:00:10,000 --> 00:00:15,000\nFirst",
+			want:    []LyricEntry{{Text: "First", Ms: 10000}, {Text: "Second", Ms: 20000}},
 		},
 		{
-			name:     "VTT cues out of order",
-			content:  "WEBVTT\n\n00:20.000 --> 00:25.000\nSecond\n\n00:10.000 --> 00:15.000\nFirst",
-			filename: "test.vtt",
-			want:     []LyricEntry{{Text: "First", Ms: 10000}, {Text: "Second", Ms: 20000}},
+			name:    "VTT cues out of order",
+			content: "WEBVTT\n\n00:20.000 --> 00:25.000\nSecond\n\n00:10.000 --> 00:15.000\nFirst",
+			want:    []LyricEntry{{Text: "First", Ms: 10000}, {Text: "Second", Ms: 20000}},
 		},
 		{
-			name:     "equal timestamps keep file order",
-			content:  equalContent,
-			filename: "test.lrc",
-			want:     equalWant,
+			name:    "equal timestamps keep file order",
+			content: equalContent,
+			want:    equalWant,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := parseLyrics(tt.content, tt.filename, func(int) {})
+			got, err := parseLyrics(tt.content, func(int) {})
 			if err != nil {
 				t.Fatalf("parseLyrics() error = %v", err)
 			}

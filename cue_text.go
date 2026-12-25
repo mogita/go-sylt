@@ -8,7 +8,7 @@ import (
 
 // Only tags that the format defines are matched, so lyrics such as "I <3 you" survive.
 var (
-	srtTagRegex = regexp.MustCompile(`(?i)</?(?:[bius]|font(?:\s[^<>]*)?)\s*>`)
+	srtTagRegex = regexp.MustCompile(`(?i)</?(?:[bius]|font(?:\s[^<>]*)?)\s*>|\{\\[^{}]*\}`) // such as <i> and {\an8}
 	vttTagRegex = regexp.MustCompile(`(?i)</?(?:[biucv]|lang|ruby|rt)(?:[.\s][^<>]*)?>|<(?:\d+:)?\d{2}:\d{2}\.\d{3}>`)
 )
 
@@ -24,13 +24,9 @@ func removeTags(text string, tag *regexp.Regexp) string {
 	return strings.TrimSpace(out)
 }
 
-// cleanSRTText joins the lines of an SRT cue and removes its markup. SRT defines no entities, so "&amp;" is kept.
-func cleanSRTText(lines []string) string {
-	trimmed := make([]string, len(lines))
-	for i, line := range lines {
-		trimmed[i] = strings.TrimSpace(line)
-	}
-	return removeTags(strings.Join(trimmed, " "), srtTagRegex)
+// cleanSRTText removes the markup of an SRT cue, but keeps "&amp;", because SRT defines no entities.
+func cleanSRTText(text string) string {
+	return removeTags(text, srtTagRegex)
 }
 
 // cleanVTTText decodes entities after the tags are removed, so "&lt;i&gt;" stays as the visible text "<i>".

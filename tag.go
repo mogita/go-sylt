@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"strings"
 )
 
@@ -30,14 +31,15 @@ var blankHeader = make([]byte, id3HeaderSize)
 
 // id3Tag is an existing tag, reduced to what the new tag keeps of it.
 type id3Tag struct {
+	exists  bool   // false if the file has no tag
 	version byte   // 3 or 4
 	flags   byte   // header flags that are still true for the new tag
 	frames  []byte // all frames in their original order, ready to be written
 }
 
 // parseTag reads the ID3v2 tag at the start of r. The returned audio reader continues with the first byte after the tag. Without a tag it returns an empty ID3v2.4 tag. It never seeks, so r can be a pipe. If the tag is damaged, it returns an error and also the frames that can still be read. They are only good for reading, because a new tag must not lose anything.
-func parseTag(r io.Reader) (tag id3Tag, audio io.Reader, err error) {
-	src := bufio.NewReader(r)
+func parseTag(r io.Reader) (tag id3Tag, audio *bufio.Reader, err error) {
+	src := bufio.NewReaderSize(r, audioProbeSize)
 	header, err := src.Peek(id3HeaderSize)
 	if err != nil && err != io.EOF {
 		return id3Tag{}, nil, err
@@ -115,7 +117,7 @@ func parseTag(r io.Reader) (tag id3Tag, audio io.Reader, err error) {
 	if damage == nil {
 		damage = err
 	}
-	return id3Tag{version: version, flags: flags & tagFlagExperimental, frames: frames}, src, damage
+	return id3Tag{exists: true, version: version, flags: flags & tagFlagExperimental, frames: frames}, src, damage
 }
 
 // withSYLT returns the complete new tag: header, existing frames, a SYLT frame with the given payload, and padding.
@@ -359,7 +361,7 @@ func looseFrameSize(b []byte, version byte) int {
 	if version == 3 || !ok {
 		size = binary.BigEndian.Uint32(b[4:8])
 	}
-	return int(size)
+	return int(min(size, math.MaxInt32)) // a larger size would be negative on 32-bit systems
 }
 
 // plausibleFrame reports whether b starts with a frame header whose size, in its smallest reading, fits into b.

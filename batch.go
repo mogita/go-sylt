@@ -56,6 +56,11 @@ func processFolder(folder string, opts options) error {
 
 		err := processFiles(mp3File, lyricsFile, opts)
 		msg.incomplete = msg.incomplete || song.incomplete
+		if errors.Is(err, errNoLyrics) {
+			song.info("skipped, %v", err)
+			skipped++
+			continue
+		}
 		if err != nil {
 			song.fail(err)
 			failed++
