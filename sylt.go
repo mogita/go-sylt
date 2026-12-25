@@ -187,9 +187,7 @@ func parseLRC(lines []string, leftOut func(line int)) []LyricEntry {
 	return entries
 }
 
-// lrcMilliseconds converts the digits of an LRC timestamp to milliseconds.
-// A positive offset makes lyrics appear sooner. The result is clamped at 0;
-// ok is false if it does not fit in a uint32 or has more than 59 seconds.
+// lrcMilliseconds converts the digits of an LRC timestamp to milliseconds minus the offset, but not below 0, and ok is false if there are more than 59 seconds or the result does not fit in a uint32.
 func lrcMilliseconds(minutes, seconds, fraction string, offset int64) (ms uint32, ok bool) {
 	m, err := strconv.ParseInt(minutes, 10, 32)
 	if err != nil {

@@ -75,7 +75,7 @@ func main() {
 	exit(run(os.Args[1:]))
 }
 
-// fillStandardFiles opens the null device for stdin, stdout and stderr if they are closed. Older Go versions would give their numbers to the next files, so messages could end up in a song.
+// fillStandardFiles opens the null device in place of closed standard files, because older Go versions give their numbers to the next files, and messages could then end up in a song.
 func fillStandardFiles() {
 	for {
 		fd, err := syscall.Open(os.DevNull, syscall.O_RDWR, 0)

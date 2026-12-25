@@ -53,7 +53,7 @@ func checkAudio(path string, tag id3Tag, audio *bufio.Reader) error {
 	return nil
 }
 
-// checkMP3 returns an error if the file at path is not an MP3 file. One with a damaged tag is accepted if the audio can be found.
+// checkMP3 returns an error if the file at path is not an MP3 file, but accepts a damaged tag if the audio can be found.
 func checkMP3(path string) error {
 	f, err := os.Open(path)
 	if err != nil {
