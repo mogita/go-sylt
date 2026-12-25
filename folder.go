@@ -38,11 +38,12 @@ type folderRun struct {
 	matched, copies        int        // songs with lyrics, and how many of them have a copy already
 	size                   int64
 	added, skipped, failed int
-	stopped                bool // no other song may be started
+	stopped                bool            // no other song may be started
+	unreadable             map[string]bool // subfolders whose error is reported already
 }
 
 func processFolder(folder string, folderOpts folderOptions, opts options) error {
-	run := &folderRun{folder: folder, folderOptions: folderOpts, opts: opts}
+	run := &folderRun{folder: folder, folderOptions: folderOpts, opts: opts, unreadable: map[string]bool{}}
 	msg := opts.msg
 	msg.info("looking for songs in %s", folder)
 	if err := run.walk(folder, 0, true, run.count); err != nil {
@@ -66,7 +67,7 @@ func (run *folderRun) finish(err error) error {
 	switch {
 	case err != nil && run.added == 0:
 		return err
-	case run.added == 0 && run.failed > 0:
+	case run.added == 0 && (run.failed > 0 || msg.incomplete):
 		return fmt.Errorf("no song in %s could be processed", folder)
 	case run.added == 0:
 		return fmt.Errorf("%w for the songs in %s", errNoLyrics, folder)
@@ -99,8 +100,8 @@ func (run *folderRun) walk(folder string, level int, report bool, visit func(son
 				}
 			case !run.recursive:
 			case level < limit:
-				if err := run.walk(path, level+1, report, visit); err != nil && report {
-					run.opts.msg.leaveOut("left out a folder: %v", err)
+				if err := run.walk(path, level+1, report, visit); err != nil {
+					run.leaveOutFolder(path, err)
 				}
 			case report && run.maxDepth == 0:
 				run.opts.msg.leaveOut("%s is left out, because it is deeper than %s, see --max-depth", path, plural(limit, "level"))
@@ -114,6 +115,16 @@ func (run *folderRun) walk(folder string, level int, report bool, visit func(son
 		if readErr != nil {
 			return readErr
 		}
+	}
+}
+
+// leaveOutFolder reports an error in a subfolder, but only once, because the run goes through each folder twice.
+func (run *folderRun) leaveOutFolder(path string, err error) {
+	run.mu.Lock()
+	defer run.mu.Unlock()
+	if !run.unreadable[path] {
+		run.unreadable[path] = true
+		run.opts.msg.leaveOut("left out a folder: %v", err)
 	}
 }
 

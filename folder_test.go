@@ -255,6 +255,39 @@ func TestFolder_UnreadableSubfolder(t *testing.T) {
 	}
 }
 
+// A subfolder that becomes unreadable while the question is open must be named, whether or not other songs are left.
+func TestFolder_SubfolderFailsLater(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("permissions do not apply")
+	}
+	for _, tt := range []struct {
+		names    []string
+		wantCode int
+		wantLast string
+	}{
+		{[]string{"a.mp3", "a.lrc", "locked/b.mp3", "locked/b.lrc"}, exitIncomplete, "Error: the folder has changed from 2 songs to 1, so not all are processed\n"},
+		{[]string{"locked/b.mp3", "locked/b.lrc"}, exitError, "Error: no song in %s could be processed\n"},
+	} {
+		dir := testFolder(t, tt.names...)
+		locked := filepath.Join(dir, "locked")
+		var stderr strings.Builder
+		msg := &messages{stdout: io.Discard, stderr: &stderr, level: levelError}
+		run := &folderRun{folder: dir, folderOptions: folderOptions{recursive: true, parallel: 2}, opts: options{lang: "eng", msg: msg}, unreadable: map[string]bool{}}
+		if err := run.walk(dir, 0, true, run.count); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(locked, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(locked, 0755) })
+		code := msg.exitCode(run.finish(run.write()))
+		want := "Error: left out a folder: open " + locked + ": permission denied\n"
+		if got := stderr.String(); code != tt.wantCode || strings.Count(got, want) != 1 || !strings.HasSuffix(got, strings.ReplaceAll(tt.wantLast, "%s", dir)) {
+			t.Errorf("exit code = %d, want %d, stderr:\n%s", code, tt.wantCode, got)
+		}
+	}
+}
+
 // There are more songs than one read of the folder returns, and the copies appear in the same folder.
 func TestFolder_ManySongs(t *testing.T) {
 	var names []string
