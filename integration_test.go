@@ -51,7 +51,7 @@ func TestProcessFiles_OriginalUnmodified(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to reopen original: %v", err)
 	}
-	defer tag.Close()
+	defer func() { _ = tag.Close() }()
 	if frames := tag.GetFrames("SYLT"); len(frames) != 0 {
 		t.Errorf("original has %d SYLT frames; want 0", len(frames))
 	}
@@ -118,7 +118,7 @@ func TestProcessFiles_RoundTripSYLT(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to open output: %v", err)
 	}
-	defer tag.Close()
+	defer func() { _ = tag.Close() }()
 
 	frames := tag.GetFrames("SYLT")
 	if len(frames) != 1 {

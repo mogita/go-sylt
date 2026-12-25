@@ -146,7 +146,7 @@ func TestProcessFiles_PreservesTag(t *testing.T) {
 			if err != nil {
 				t.Fatalf("id3v2.Open: %v", err)
 			}
-			defer tag.Close()
+			defer func() { _ = tag.Close() }()
 			wantSYLT := 1 + strings.Count(tt.tag, "SYLT")
 			if n := len(tag.GetFrames("SYLT")); n != wantSYLT {
 				t.Errorf("the read path finds %d SYLT frames, want %d", n, wantSYLT)
