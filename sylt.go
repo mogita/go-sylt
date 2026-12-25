@@ -61,11 +61,11 @@ var lineEndRegexp = regexp.MustCompile(`\r\n?|\n`)
 
 // parseLyrics reads LRC, SRT or WebVTT, sorts the entries by time as the ID3v2 spec asks of SYLT, and calls leftOut with the number of each line that it cannot read.
 func parseLyrics(content string, leftOut func(line int)) ([]LyricEntry, error) {
-	lines := lineEndRegexp.Split(strings.TrimPrefix(content, "\ufeff"), -1)
+	lines, numbers := splitLines(content)
 	unreadable := false
 	report := func(line int) {
 		unreadable = true
-		leftOut(line)
+		leftOut(numbers[line-1])
 	}
 
 	var entries []LyricEntry
@@ -85,16 +85,29 @@ func parseLyrics(content string, leftOut func(line int)) ([]LyricEntry, error) {
 	return entries, nil
 }
 
+// joinedFileRegex finds a second file that was joined without a line break, by its BOM and an LRC tag or time, a cue number, a cue time or a WebVTT header.
+var joinedFileRegex = regexp.MustCompile(`([^\x{FEFF}])\x{FEFF}+(\s*(?:\[\s*[\w#]+\s*:|\d+\s*$|(?:\d+\s+)?\d+:\d|WEBVTT(?:\s|$)))`)
+
+// splitLines returns the lines, with an empty line before a joined file, and the number that each of them has in the content.
+func splitLines(content string) (lines []string, numbers []int) {
+	for i, line := range lineEndRegexp.Split(strings.TrimPrefix(content, "\ufeff"), -1) {
+		for _, part := range strings.Split(joinedFileRegex.ReplaceAllString(line, "$1\n\n$2"), "\n") {
+			lines, numbers = append(lines, part), append(numbers, i+1)
+		}
+	}
+	return lines, numbers
+}
+
 const lrcTimestamp = `(\d+):(\d{1,2})(?:[.:](\d{1,3}))?`
 
 var (
-	lrcLeadingRegex = regexp.MustCompile(lineStart + `\[` + lrcTimestamp + `\]`)
+	lrcLeadingRegex = regexp.MustCompile(`^[\s\p{Z}\p{Cf}]*\[` + lrcTimestamp + `\]`)
 	// Square brackets without a fraction, as in "at [12:30]", are lyric text.
 	lrcMarksRegex  = regexp.MustCompile(`\s*(?:(?:\[\d+:\d{1,2}[.:]\d{1,3}\]|<` + lrcTimestamp + `>)\s*)+`)
 	lrcOffsetRegex = regexp.MustCompile(`(?i)\[\s*offset\s*:([^\]]*)\]`)
-	lrcVocalsRegex = regexp.MustCompile(`(?i)(?:` + lineStart + `|\]\s*)\[\s*bg\s*:\s*[^\s\]]`)
+	lrcVocalsRegex = regexp.MustCompile(`(?i)(?:^|\]\s*)\[\s*bg\s*:\s*[^\s\]]`)
 	// Tag values may contain one level of brackets, as in [ti:Song [Live]].
-	lrcMetadataRegex = regexp.MustCompile(lineStart + `(?:\[\s*[A-Za-z#]\w*\s*:(?:[^\[\]]|\[[^\[\]]*\])*\]\s*)+$`)
+	lrcMetadataRegex = regexp.MustCompile(`^(?:\[\s*[A-Za-z#]\w*\s*:(?:[^\[\]]|\[[^\[\]]*\])*\]\s*)+$`)
 )
 
 // parseLRC parses LRC format. Lines may contain one or more leading
@@ -106,8 +119,9 @@ func parseLRC(lines []string, leftOut func(line int)) []LyricEntry {
 	// The offset applies to the whole file, so it must be known before any timestamp is converted.
 	var offset int64
 	for i, line := range lines {
+		line = visible(line)
 		m := lrcOffsetRegex.FindStringSubmatch(line)
-		if m == nil || strings.TrimSpace(m[1]) == "" || !lrcMetadataRegex.MatchString(strings.TrimSpace(line)) {
+		if m == nil || strings.TrimSpace(m[1]) == "" || !lrcMetadataRegex.MatchString(line) {
 			continue
 		}
 		value, err := strconv.ParseInt(strings.ReplaceAll(m[1], " ", ""), 10, 32)
@@ -121,8 +135,9 @@ func parseLRC(lines []string, leftOut func(line int)) []LyricEntry {
 	var entries []LyricEntry
 	for i, line := range lines {
 		line = strings.TrimSpace(line)
+		seen := visible(line)
 		// Unlike other tags, background vocals such as [bg:<00:01.20>oh] are lyrics.
-		if invisibleRegex.MatchString(line) || lrcMetadataRegex.MatchString(line) && !lrcVocalsRegex.MatchString(lrcMarksRegex.ReplaceAllString(line, "")) {
+		if seen == "" || lrcMetadataRegex.MatchString(seen) && !lrcVocalsRegex.MatchString(lrcMarksRegex.ReplaceAllString(seen, "")) {
 			continue
 		}
 
@@ -149,7 +164,7 @@ func parseLRC(lines []string, leftOut func(line int)) []LyricEntry {
 			}
 			return ""
 		}))
-		if text == "" && (len(starts) > 0 || !complete) {
+		if visible(text) == "" && (len(starts) > 0 || !complete) {
 			continue
 		}
 		if len(starts) == 0 || !complete {

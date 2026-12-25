@@ -2,31 +2,38 @@ package main
 
 import (
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
-// invisible matches white space and characters without a width, such as a BOM in the middle of joined files or the marks around right-to-left text.
-const invisible = `[\s\p{Z}\p{Cf}]*`
-
-const lineStart = `^` + invisible
-
+// These patterns are for lines from visible.
 var (
-	invisibleRegex = regexp.MustCompile(lineStart + `$`)
-
 	// The hours are optional, a cue number can stand before them, and the end time is not checked, because it is not stored.
-	cueTimeRegex = regexp.MustCompile(lineStart + `(?:(?:\d+\s+)?(\d+):)?(\d{1,2}):([0-5]\d)[,.](\d{3})\s*-->`)
+	cueTimeRegex = regexp.MustCompile(`^(?:(?:\d+\s+)?(\d+):)?(\d{1,2}):([0-5]\d)[,.](\d{3})\s*-->`)
 	// A number before a time without hours can also be the hours of a damaged time, unless the end time has no hours either.
-	cueNumberedTimeRegex = regexp.MustCompile(lineStart + `\d+\s+(\d{1,2}:\d{2}[,.]\d{3}\s*-->\s*\d{1,2}:\d{2}[,.]\d{3}\b)`)
+	cueNumberedTimeRegex = regexp.MustCompile(`^\d+\s+(\d{1,2}:\d{2}[,.]\d{3}\s*-->\s*\d{1,2}:\d{2}[,.]\d{3}\b)`)
 	// A line that is meant as a cue time, even if the time or the arrow is not valid.
-	cueArrowRegex = regexp.MustCompile(lineStart + `(?:-?[^\d\[]?\d[^-]*(?::|[;.,]\d)[^-]*-->|(?:\d+\s+)?\d+:\d{2}:\d{2}[,.]\d{3})`)
-	// After the end time, only WebVTT settings such as align:start, SRT positions such as X1:100 and parts of a damaged time are expected.
-	cueTimeEndRegex = regexp.MustCompile(`-->\s*\S*(?:\s+(?:[A-Za-z]\w*:\S+|\d*[:;.,][\d:;.,]*))*` + invisible + `$`)
-	cueNumberRegex  = regexp.MustCompile(lineStart + `\d+` + invisible + `$`)
-	vttHeaderRegex  = regexp.MustCompile(lineStart + `WEBVTT(?:\s|$)`)
-	vttSectionRegex = regexp.MustCompile(lineStart + `(?:NOTE|STYLE|REGION)\b`)
+	cueArrowRegex = regexp.MustCompile(`^(?:-?\d+:[^-]*-->|-?[^\d\[]?\d[^-]*[:;.,]\d[^-]*-->|(?:\d+\s+)?\d+:\d{2}:\d{2}[,.]\d{3}(?:[^\p{L}\d]*(?:\d|$)|.*:\d{2}[,.]\d{3}))`)
+	// The end time can be damaged, and only WebVTT settings such as align:start or SRT positions such as X1:100 can follow it.
+	cueTimeEndRegex = regexp.MustCompile(`-->\s*(?:[\d:;.,]*[,.]\s+\d{3}|[\d:;.,-]*\p{L}?[\d:;.,-]*)(?:\s+(?:(?i:align|position|line|size|vertical|region|[xy][12]):\s*\S+|\d*[:;.,][\d:;.,]*\d))*$`)
+	cueNumberRegex  = regexp.MustCompile(`^\d+$`)
+	vttHeaderRegex  = regexp.MustCompile(`^WEBVTT(?:\s|$)`)
+	vttSectionRegex = regexp.MustCompile(`^(?:NOTE|STYLE|REGION)\b`)
 )
+
+// visible returns the line without characters that have no width, such as a BOM or the marks around right-to-left text, and with ordinary spaces, which is good for comparing but not for lyrics.
+func visible(line string) string {
+	return strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		if unicode.Is(unicode.Z, r) {
+			return ' '
+		}
+		return r
+	}, line))
+}
 
 // matchCueTime returns the groups of cueTimeRegex, or nil if the line has no valid time.
 func matchCueTime(line string) []string {
@@ -35,12 +42,13 @@ func matchCueTime(line string) []string {
 
 // cueFormat reports whether the lines are SRT or WebVTT, going by the WebVTT header or by whether more lines have a cue time than an LRC time, or neither if they are LRC.
 func cueFormat(lines []string) (srt, vtt bool) {
-	first := slices.IndexFunc(lines, func(line string) bool { return !invisibleRegex.MatchString(line) })
-	if first >= 0 && vttHeaderRegex.MatchString(lines[first]) {
-		return false, true
-	}
-	cueTimes, lrcTimes, valid := 0, 0, false
+	cueTimes, lrcTimes, valid, empty := 0, 0, false, true
 	for _, line := range lines {
+		line = visible(line)
+		if empty && vttHeaderRegex.MatchString(line) {
+			return false, true
+		}
+		empty = empty && line == ""
 		if lrcLeadingRegex.MatchString(line) {
 			lrcTimes++
 		}
@@ -58,7 +66,7 @@ func cueFormat(lines []string) (srt, vtt bool) {
 	return !vtt, vtt
 }
 
-// cueMilliseconds returns the start time of a cue. ok is false if the line has no valid time.
+// cueMilliseconds returns the start time of a cue, or false if the line has no valid time.
 func cueMilliseconds(line string) (ms uint32, ok bool) {
 	m := matchCueTime(line)
 	if m == nil {
@@ -84,16 +92,20 @@ func parseCues(lines []string, vtt bool, leftOut func(line int)) []LyricEntry {
 	if vtt {
 		clean = cleanVTTText
 	}
+	seen := make([]string, len(lines))
+	for i, line := range lines {
+		seen[i] = visible(line)
+	}
 	var entries []LyricEntry
 	for start := 0; start < len(lines); start++ {
-		if invisibleRegex.MatchString(lines[start]) {
+		if seen[start] == "" {
 			continue
 		}
 		// An empty line ends the block, but not one with a zero width space, which keeps an empty line in the text.
 		end := start
 		var times []int
 		for ; end < len(lines) && strings.TrimSpace(lines[end]) != ""; end++ {
-			if cueArrowRegex.MatchString(lines[end]) {
+			if cueArrowRegex.MatchString(seen[end]) {
 				times = append(times, end)
 			}
 		}
@@ -102,11 +114,11 @@ func parseCues(lines []string, vtt bool, leftOut func(line int)) []LyricEntry {
 		if timed {
 			textEnd = times[0]
 		}
-		header, section := vtt && vttHeaderRegex.MatchString(lines[start]), vtt && vttSectionRegex.MatchString(lines[start])
+		header, section := vttHeaderRegex.MatchString(seen[start]), vtt && vttSectionRegex.MatchString(seen[start])
 		for i := start; i < textEnd && !section; i++ {
 			// The line before a time can be the number of the cue, or in WebVTT its name.
-			beforeTime := i == textEnd-1 && (vtt && timed || cueNumberRegex.MatchString(lines[i]) && (timed || timeFollows(lines[end:])))
-			if !header && !beforeTime && !invisibleRegex.MatchString(lines[i]) || lrcLeadingRegex.MatchString(lines[i]) {
+			beforeTime := i == textEnd-1 && (vtt && timed || cueNumberRegex.MatchString(seen[i]) && (timed || timeFollows(seen[end:])))
+			if !header && !beforeTime && seen[i] != "" || lrcLeadingRegex.MatchString(seen[i]) {
 				leftOut(i + 1)
 			}
 		}
@@ -116,18 +128,18 @@ func parseCues(lines []string, vtt bool, leftOut func(line int)) []LyricEntry {
 			textEnd := end
 			if i+1 < len(times) {
 				textEnd = times[i+1]
-				if textEnd-1 > time && cueNumberRegex.MatchString(lines[textEnd-1]) {
+				if textEnd-1 > time && cueNumberRegex.MatchString(seen[textEnd-1]) {
 					textEnd--
 				}
 			}
-			ms, ok := cueMilliseconds(lines[time])
-			if !ok || !cueTimeEndRegex.MatchString(lines[time]) {
+			ms, ok := cueMilliseconds(seen[time])
+			if !ok || !cueTimeEndRegex.MatchString(seen[time]) {
 				leftOut(time + 1)
 			}
 			if !ok {
 				continue
 			}
-			if text := clean(joinLines(lines[time+1 : textEnd])); text != "" {
+			if text := clean(joinLines(lines[time+1 : textEnd])); visible(text) != "" {
 				entries = append(entries, LyricEntry{Text: text, Ms: ms})
 			}
 		}
@@ -139,7 +151,7 @@ func parseCues(lines []string, vtt bool, leftOut func(line int)) []LyricEntry {
 // timeFollows reports whether the next text is the time of a cue, or whether there is none.
 func timeFollows(lines []string) bool {
 	for _, line := range lines {
-		if !invisibleRegex.MatchString(line) {
+		if line != "" {
 			return cueArrowRegex.MatchString(line)
 		}
 	}
