@@ -12,8 +12,12 @@ import (
 
 // TestMain runs the real command instead of the tests when a test starts this binary again.
 func TestMain(m *testing.M) {
-	if os.Getenv("GO_SYLT_TEST_MAIN") == "1" {
+	switch os.Getenv("GO_SYLT_TEST_MAIN") {
+	case "1":
 		main()
+		return
+	case "endless output":
+		endlessOutput()
 		return
 	}
 	// With -race, every command that a test starts would wait for a second at its end.
