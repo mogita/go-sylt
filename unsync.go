@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/binary"
+	"fmt"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -20,10 +22,12 @@ type tagEvidence struct {
 	plain, encoded int
 }
 
-// unclearText is a text of a flagged frame that is valid with and without decoding.
+// unclearText is a text of a flagged frame for which neither reading is certain.
 type unclearText struct {
-	id, used, other string
+	id, name        string // the name is the id and the description of the frame, if that is clear
+	used, other     string
 	frame           []byte // in the reading that is used
+	descriptionOnly bool   // the text after the description is the same in both readings
 }
 
 // chooseReadings replaces the flagged frames that were never encoded with their plain reading, and returns the texts for which that is unclear. The evidence is separate for frames with and without their own flag, because different programs can have written them.
@@ -38,9 +42,9 @@ func chooseReadings(frames []byte, flagged []flaggedFrames, version byte, eviden
 	pos := 0
 	for i, part := range flagged {
 		pair := pairs[i]
-		looksPlain := countGoodText(part.plain, version) > countGoodText(frames[part.start:part.end], version)
+		looksPlain := countGoodText(part.plain, version, pair.followsSpec) > countGoodText(frames[part.start:part.end], version, pair.followsSpec)
 		usePlain, certain := pair.choose(looksPlain, evidence[part.ownFlag])
-		if !certain && pair.plain.text != pair.decoded.text {
+		if !certain && !pair.sameTexts() {
 			unclear = append(unclear, pair.unclearText(usePlain))
 		}
 		if usePlain {
@@ -52,16 +56,6 @@ func chooseReadings(frames []byte, flagged []flaggedFrames, version byte, eviden
 		return frames, unclear
 	}
 	return append(chosen, frames[pos:]...), unclear
-}
-
-// unclearIn returns the unclear text of a frame, or nil if there is none.
-func (t id3Tag) unclearIn(frame []byte) *unclearText {
-	for i := range t.unclear {
-		if bytes.Equal(t.unclear[i].frame, frame) {
-			return &t.unclear[i]
-		}
-	}
-	return nil
 }
 
 // twoReadings is a flagged frame as it is stored and after decoding.
@@ -89,28 +83,43 @@ func (r twoReadings) evidence() (e tagEvidence) {
 	return e
 }
 
-// choose returns whether to use the plain reading, which is what looksPlain says if nothing else is certain.
+// choose returns whether to use the plain reading, where looksPlain decides if nothing else does, and also if a frame follows the specification but its decoded texts are damaged.
 func (r twoReadings) choose(looksPlain bool, all tagEvidence) (usePlain, certain bool) {
 	own := r.evidence()
-	othersPlain := all.plain > own.plain && all.encoded == own.encoded && !r.followsSpec
-	othersEncoded := all.encoded > own.encoded && all.plain == own.plain
+	othersPlain := all.plain > own.plain && all.encoded == 0
+	othersEncoded := all.encoded > 0 && all.plain == own.plain
 	switch plain, decoded := r.better(); {
-	case decoded:
+	case decoded, othersEncoded && (r.followsSpec || !plain):
 		return false, true
-	case plain && (looksPlain || othersPlain || r.decoded.state == textImpossible):
+	case plain && r.followsSpec:
+		usePlain = looksPlain || othersPlain
+		return usePlain, usePlain
+	case plain:
+		return true, looksPlain || othersPlain || r.decoded.state == textImpossible
+	case othersPlain && !r.followsSpec:
 		return true, true
-	case !plain && (othersPlain || othersEncoded):
-		return othersPlain, true
 	}
 	return looksPlain, r.decoded.state == textImpossible
 }
 
+func (r twoReadings) sameTexts() bool {
+	return r.plain.description == r.decoded.description && r.plain.text == r.decoded.text
+}
+
 func (r twoReadings) unclearText(usePlain bool) unclearText {
-	plain, decoded := aroundDifference(r.plain.text, r.decoded.text)
-	if usePlain {
-		return unclearText{r.id, plain, decoded, r.plainFrame}
+	u := unclearText{id: r.id, name: r.id, frame: r.decodedFrame, descriptionOnly: r.plain.text == r.decoded.text}
+	if description := r.plain.description; description != "" && description == r.decoded.description {
+		u.name = fmt.Sprintf("%s %.40q", r.id, description)
 	}
-	return unclearText{r.id, decoded, plain, r.decodedFrame}
+	plain, decoded := r.plain.text, r.decoded.text
+	if u.descriptionOnly {
+		plain, decoded = r.plain.description, r.decoded.description
+	}
+	u.other, u.used = aroundDifference(plain, decoded)
+	if usePlain {
+		u.used, u.other, u.frame = u.other, u.used, r.plainFrame
+	}
+	return u
 }
 
 // compareReadings compares the first frame that differs between two readings of the same frames.
@@ -128,17 +137,18 @@ func compareReadings(plain, decoded []byte, version byte) (r twoReadings) {
 	r.followsSpec = canFollowSpec(r.plainFrame[id3HeaderSize:])
 
 	r.plain, r.decoded = readFrameTexts(r.plainFrame, version), readFrameTexts(r.decodedFrame, version)
-	switch length := dataLength(r.plainFrame, version); {
-	case length == len(r.decodedFrame)-id3HeaderSize:
+	plainLength, decodedLength := matchDataLength(r.plainFrame, version, len(r.decodedFrame)-len(r.plainFrame))
+	switch {
+	case decodedLength:
 		r.plain.state, r.decoded.state = textImpossible, textValid
-	case length == len(r.plainFrame)-id3HeaderSize && !r.followsSpec:
+	case plainLength && !r.followsSpec:
 		r.plain.state, r.decoded.state = textValid, textImpossible
 	case r.plain.image && !r.decoded.image:
 		r.decoded.state = textImpossible
 	case r.decoded.image && !r.plain.image:
 		r.plain.state = textImpossible
-	case r.followsSpec && r.plain.text == r.decoded.text:
-		r.decoded.state = min(r.decoded.state, r.plain.state) // the difference is only in the zeros after the text
+	case r.decoded.inOrder && !r.plain.inOrder:
+		r.plain.state = max(r.plain.state, textDoubtful)
 	}
 	return r
 }
@@ -153,19 +163,17 @@ func canFollowSpec(b []byte) bool {
 	return true
 }
 
-// dataLength returns the size that the frame content should have according to its data length indicator, including the bytes that the format flags add in front, or -1 if that is unknown.
-func dataLength(frame []byte, version byte) int {
-	const length = 0x01
+// matchDataLength reports whether the data length indicator of a frame is the size of its content as it is stored, and the size after decoding, which changes it by added bytes.
+func matchDataLength(frame []byte, version byte, added int) (plain, decoded bool) {
 	data, err := frameData(frame, version)
-	if version != 4 || err != nil || frame[9]&length == 0 {
-		return -1
+	if err != nil || frame[9]&frameFlagDataLength == 0 {
+		return false, false
 	}
-	added := len(frame) - id3HeaderSize - len(data)
-	size, ok := decodeSynchsafe(frame[id3HeaderSize+added-4:])
-	if !ok {
-		return -1
-	}
-	return int(size) + added
+	indicator := frame[len(frame)-len(data)-4:]
+	number := int(binary.BigEndian.Uint32(indicator)) // TagLib# writes a plain number
+	synchsafe, ok := decodeSynchsafe(indicator)
+	matches := func(size int) bool { return number == size || ok && int(synchsafe) == size }
+	return matches(len(data)), matches(len(data) + added)
 }
 
 // textState grades a reading of a frame.
@@ -180,9 +188,11 @@ const (
 
 // frameTexts are the texts of a frame in one reading.
 type frameTexts struct {
-	text  string // one text per line
-	state textState
-	image bool // a cover starts like a known image format
+	description string // the first text of a frame that has more than its text, which is the file name in GEOB
+	text        string // the other texts, one per line
+	state       textState
+	image       bool // a cover starts like a known image format
+	inOrder     bool // the times of the lyrics, including those without a text, are in order
 }
 
 func readFrameTexts(frame []byte, version byte) frameTexts {
@@ -191,28 +201,27 @@ func readFrameTexts(frame []byte, version byte) frameTexts {
 		return frameTexts{state: textImpossible}
 	}
 	r := textReader{encoding: data[0], rest: data[1:]}
-	image := false
+	var result frameTexts
+	described := true
 	switch id := string(frame[:4]); {
 	case id == "COMM", id == "USLT":
 		r.skip(3) // language
 		r.next(true)
-		r.next(false)
-		r.end()
-	case id == "USER":
-		r.skip(3) // language
-		r.next(false)
-		r.end()
+		r.values()
 	case id == "TXXX":
 		r.next(true)
 		r.values()
 	case id == "WXXX":
 		r.next(true)
-		url := bytes.TrimRight(r.rest, "\x00")
-		r.need(!bytes.ContainsFunc(url, func(c rune) bool { return c < ' ' }), textImpossible)
+		r.url()
 	case id == "APIC":
+		linked := bytes.HasPrefix(r.rest, []byte("-->\x00"))
 		r.skip(bytes.IndexByte(r.rest, 0) + 2) // MIME type and picture type
 		r.next(true)
-		image = isImage(r.rest)
+		if linked {
+			r.url()
+		}
+		result.image = isImage(r.rest)
 	case id == "GEOB":
 		r.skip(bytes.IndexByte(r.rest, 0) + 1) // MIME type
 		r.next(true)
@@ -220,14 +229,23 @@ func readFrameTexts(frame []byte, version byte) frameTexts {
 	case id == "SYLT":
 		r.skip(5) // language, format of the times and content type
 		r.next(true)
-		r.entries(data)
+		result.inOrder = r.entries(data)
+	case id == "USER":
+		described = false
+		r.skip(3) // language
+		r.values()
 	case isTextFrame(id):
+		described = false
 		r.values()
 	default:
 		return frameTexts{state: textImpossible}
 	}
-	text := strings.TrimRight(strings.Join(r.texts, "\n"), "\n")
-	return frameTexts{text, max(r.state, checkCharacters(text)), image}
+	if described && len(r.texts) > 0 {
+		result.description, r.texts = r.texts[0], r.texts[1:]
+	}
+	result.text = strings.TrimRight(strings.Join(r.texts, "\n"), "\n")
+	result.state = max(r.state, checkCharacters(result.description), checkCharacters(result.text))
+	return result
 }
 
 // isTextFrame reports whether a frame with this id has only texts, which includes a few ids that do not start with T, most of them from iTunes.
@@ -242,7 +260,7 @@ func checkCharacters(text string) textState {
 		switch {
 		case c == 0xFF00 || c == 0xFFFE || c == 0xFFFF:
 			return textImpossible // these characters do not exist
-		case c == utf8.RuneError, last == 0xFE && c > 0xFF00:
+		case c == utf8.RuneError, last == 0xFE && c > 0xFF00 && c < 0xFFFE:
 			state = textDoubtful // half a character, or a BOM that is read one byte too early
 		}
 		last = c
@@ -250,7 +268,10 @@ func checkCharacters(text string) textState {
 	return state
 }
 
-// isImage reports whether b starts like a JPEG, PNG, GIF, BMP, WebP, TIFF, AVIF or HEIC image.
+// imageStarts are the first bytes of PNG, GIF, BMP, WebP, TIFF, JPEG XL, JPEG 2000 and ICO images.
+var imageStarts = []string{"\x89PNG", "GIF8", "BM", "RIFF", "II*\x00", "MM\x00*", "\xff\x0a", "\x00\x00\x00\x0cJXL ", "\x00\x00\x00\x0cjP  ", "\x00\x00\x01\x00"}
+
+// isImage reports whether b starts like one of imageStarts or a JPEG, AVIF or HEIC image.
 func isImage(b []byte) bool {
 	if bytes.HasPrefix(b, []byte("\xff\xd8\xff")) {
 		return len(b) > 3 && b[3] != 0 // an encoded JPEG has 0x00 here
@@ -258,7 +279,7 @@ func isImage(b []byte) bool {
 	if len(b) >= 8 && string(b[4:8]) == "ftyp" {
 		return true
 	}
-	return slices.ContainsFunc([]string{"\x89PNG", "GIF8", "BM", "RIFF", "II*\x00", "MM\x00*"}, func(start string) bool { return bytes.HasPrefix(b, []byte(start)) })
+	return slices.ContainsFunc(imageStarts, func(start string) bool { return bytes.HasPrefix(b, []byte(start)) })
 }
 
 // maxTexts is far more than a real frame has, and keeps a crafted one from using much memory.
@@ -333,27 +354,37 @@ func (r *textReader) values() {
 	r.end()
 }
 
+// url checks the URL at the end of the frame, which some writers store as UTF-16.
+func (r *textReader) url() {
+	if r.encoding == encodingUTF16BOM && bomByteOrder(r.rest) != nil {
+		r.values()
+		return
+	}
+	url := bytes.TrimRight(r.rest, "\x00")
+	r.need(!bytes.ContainsFunc(url, func(c rune) bool { return c < ' ' }), textImpossible)
+}
+
 // end checks that only zeros follow.
 func (r *textReader) end() {
 	r.need(len(bytes.Trim(r.rest, "\x00")) == 0, textImpossible)
 	r.need(len(r.rest)%len(getTextTerminator(r.encoding)) == 0, textStrayZero)
 }
 
-// anyEntries is parseSYLT for every content type and time format, because they all have the same structure.
+// anyEntries is parseSYLT for every content type and time format, because they all have the same structure, and also returns the entries without a text.
 func anyEntries(data []byte) (entries []LyricEntry, complete bool) {
 	if len(data) < 7 {
 		return nil, false
 	}
 	data = slices.Clone(data)
 	data[4], data[5] = timestampFormatMilliseconds, contentTypeLyrics
-	entries, _, complete, err := parseSYLT(data)
+	entries, _, complete, err := parseAllEntries(data)
 	return entries, err == nil && complete
 }
 
-// entries reads the lines of a SYLT frame with the given data.
-func (r *textReader) entries(data []byte) {
+// entries reads the lines of a SYLT frame with the given data, and reports whether their times are in order.
+func (r *textReader) entries(data []byte) (inOrder bool) {
 	if r.state == textImpossible {
-		return
+		return false
 	}
 	entries, complete := anyEntries(data)
 	if !complete {
@@ -361,11 +392,13 @@ func (r *textReader) entries(data []byte) {
 		r.need(complete, textDoubtful)
 		r.need(false, textStrayZero)
 	}
+	lines := withoutEmpty(slices.Clone(entries))
 	var b strings.Builder
-	for _, entry := range entries[:min(len(entries), maxTexts)] {
+	for _, entry := range lines[:min(len(lines), maxTexts)] {
 		b.WriteString(entry.lrcTime() + entry.Text + "\n")
 	}
 	r.texts = append(r.texts, b.String())
+	return slices.IsSortedFunc(entries, func(a, b LyricEntry) int { return cmp.Compare(a.Ms, b.Ms) })
 }
 
 const (

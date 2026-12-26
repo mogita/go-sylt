@@ -83,7 +83,7 @@ func (m *messages) warnUnclear(text unclearText) {
 		"APIC": ", so please check the picture, too",
 		"GEOB": ", so please check the attached file, too",
 	}[text.id]
-	m.warn("%s can be %q or %q, using %q%s", text.id, text.used, text.other, text.used, hint)
+	m.warn("%s can be %q or %q, using %q%s", text.name, text.used, text.other, text.used, hint)
 }
 
 // exitCode reports err and returns the exit code of the program.

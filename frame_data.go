@@ -8,7 +8,7 @@ import (
 // frameData returns the content of a frame without the header and without the bytes that the format flags add in front. The frame must come from id3Tag.frames.
 func frameData(frame []byte, version byte) ([]byte, error) {
 	// Bits of the second flag byte. A data length indicator exists only in ID3v2.4.
-	var compressed, encrypted, group, dataLength byte = 0x08, 0x04, 0x40, 0x01
+	var compressed, encrypted, group, dataLength byte = 0x08, 0x04, 0x40, frameFlagDataLength
 	if version == 3 {
 		compressed, encrypted, group, dataLength = 0x80, 0x40, 0x20, 0
 	}

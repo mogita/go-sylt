@@ -23,6 +23,12 @@ func findLyrics(mp3File, lang string, msg *messages) (langs []string, found map[
 		return nil, nil, err
 	}
 
+	unclear := map[string]*unclearText{}
+	for i, text := range tag.unclear {
+		if text.id == "SYLT" && !text.descriptionOnly {
+			unclear[string(text.frame)] = &tag.unclear[i]
+		}
+	}
 	found = map[string]lyrics{}
 	unreadable := false
 	for i, frame := range frames {
@@ -48,7 +54,7 @@ func findLyrics(mp3File, lang string, msg *messages) (langs []string, found map[
 		// Writing replaces the frame without a description, so that one comes first, then the newest.
 		described := !isLyricsFrame(frame, tag.version, "SYLT", frameLang)
 		if song.frames == 0 || song.described || !described {
-			song.lines, song.timedByWord, song.described, song.unclear = lines, joined, described, tag.unclearIn(frame)
+			song.lines, song.timedByWord, song.described, song.unclear = lines, joined, described, unclear[string(frame)]
 		}
 		song.frames++
 		found[frameLang] = song

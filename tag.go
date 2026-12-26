@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"slices"
 	"strings"
 )
 
@@ -23,7 +24,8 @@ const (
 	tagFlagExperimental byte = 0x20
 	tagFlagFooter       byte = 0x10 // ID3v2.4 only
 
-	frameFlagUnsync byte = 0x02 // second flag byte, ID3v2.4 only
+	frameFlagUnsync     byte = 0x02 // second flag byte, ID3v2.4 only
+	frameFlagDataLength byte = 0x01 // the same
 )
 
 // blankHeader is what stands in place of a frame header where the padding starts.
@@ -144,14 +146,17 @@ func (t id3Tag) withSYLT(payload []byte) ([]byte, error) {
 // removeLyrics removes and returns the frames with the given id, "SYLT" or "USLT", that have the same language and no descriptor, of which a tag may hold only one.
 func (t *id3Tag) removeLyrics(id, lang string) (removed [][]byte) {
 	var frames []byte
+	gone := map[string]bool{}
 	for frame, rest := nextFrame(t.frames, t.version); frame != nil; frame, rest = nextFrame(rest, t.version) {
 		if isLyricsFrame(frame, t.version, id, lang) {
 			removed = append(removed, frame)
+			gone[string(frame)] = true
 		} else {
 			frames = append(frames, frame...)
 		}
 	}
 	t.frames = frames
+	t.unclear = slices.DeleteFunc(t.unclear, func(text unclearText) bool { return text.id == id && gone[string(text.frame)] })
 	return removed
 }
 
@@ -271,19 +276,24 @@ func normalizeFrames(body []byte, version byte, unsync, truncated bool) (frames 
 	return frames, unclear, err
 }
 
-// countGoodText returns the number of SYLT entries that are in the order of time, in all frames whose entries end exactly at the end of the frame, plus the number of other frames that isPlainBigEndian accepts. Wrongly decoded frames have fewer of them.
-func countGoodText(frames []byte, version byte) int {
+// countGoodText returns the number of SYLT entries that are in the order of time, in all frames whose entries end exactly at the end of the frame, plus the number of other frames that isPlainBigEndian accepts, where followsSpec tells that the stored bytes can be a correctly encoded frame. Wrongly decoded frames have fewer of them.
+func countGoodText(frames []byte, version byte, followsSpec bool) int {
 	count := 0
 	for frame, rest := nextFrame(frames, version); frame != nil; frame, rest = nextFrame(rest, version) {
 		if string(frame[:4]) != "SYLT" {
-			if isPlainBigEndian(frame, version) {
+			if isPlainBigEndian(frame, version, followsSpec) {
 				count++
 			}
 			continue
 		}
 		entries, _, complete, err := readSYLTFrame(frame, version)
-		if data, dataErr := frameData(frame, version); err != nil && dataErr == nil {
-			entries, complete = anyEntries(data)
+		if data, dataErr := frameData(frame, version); dataErr == nil {
+			if err != nil && !followsSpec { // chords, for example
+				entries, complete = anyEntries(data)
+				entries = withoutEmpty(entries)
+			} else if err == nil && followsSpec && version == 4 {
+				entries, complete = anyEntries(data) // a wrong reading can find a text where the correct one has none
+			}
 		}
 		if !complete {
 			continue
@@ -298,7 +308,7 @@ func countGoodText(frames []byte, version byte) int {
 }
 
 // isPlainBigEndian reports whether the texts in a frame are UTF-16 with a big-endian BOM and cannot be unsynchronised.
-func isPlainBigEndian(frame []byte, version byte) bool {
+func isPlainBigEndian(frame []byte, version byte, followsSpec bool) bool {
 	data, err := frameData(frame, version)
 	// Only ASCII comes before the first BOM, so that BOM has the first 0xFF.
 	bom := bytes.IndexByte(data, 0xFF) - 1
@@ -314,7 +324,8 @@ func isPlainBigEndian(frame []byte, version byte) bool {
 		return false
 	}
 	// TagLib# also adds 0x00 before other characters. That makes the length of a single text odd. In other frames, a second Latin letter must follow.
-	if id := string(frame[:4]); isTextFrame(id) || id == "USER" {
+	id := string(frame[:4])
+	if id[0] == 'T' && id != "TXXX" || version == 4 && !followsSpec && (isTextFrame(id) || id == "USER") {
 		return len(text)%2 == 0
 	}
 	return len(text) > 4 && text[4] == 0

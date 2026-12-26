@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -357,9 +358,7 @@ func addLyrics(path string, src io.Reader, entries []LyricEntry, opts options) (
 		}
 	}
 	for _, text := range tag.unclear {
-		if bytes.Contains(tag.frames, text.frame) { // the new lyrics can replace it
-			opts.msg.warnUnclear(text)
-		}
+		opts.msg.warnUnclear(text)
 	}
 	newTag, err = tag.withSYLT(payload)
 	if err != nil {
@@ -383,6 +382,16 @@ func parseSYLTFrame(frameData []byte) ([]LyricEntry, string, error) {
 
 // parseSYLT is parseSYLTFrame and also reports whether the last entry ends exactly at the end of the data. If it does not, the data is damaged, or has a wrong size.
 func parseSYLT(frameData []byte) (entries []LyricEntry, lang string, complete bool, err error) {
+	entries, lang, complete, err = parseAllEntries(frameData)
+	return withoutEmpty(entries), lang, complete, err
+}
+
+func withoutEmpty(entries []LyricEntry) []LyricEntry {
+	return slices.DeleteFunc(entries, func(entry LyricEntry) bool { return entry.Text == "" })
+}
+
+// parseAllEntries is parseSYLT and also returns the entries without a text.
+func parseAllEntries(frameData []byte) (entries []LyricEntry, lang string, complete bool, err error) {
 	if len(frameData) < 7 {
 		return nil, "", false, fmt.Errorf("SYLT frame too short")
 	}
@@ -430,9 +439,7 @@ func parseSYLT(frameData []byte) (entries []LyricEntry, lang string, complete bo
 		timestamp := binary.BigEndian.Uint32(frameData[pos : pos+4])
 		pos += 4
 
-		if text != "" {
-			entries = append(entries, LyricEntry{Text: text, Ms: timestamp})
-		}
+		entries = append(entries, LyricEntry{Text: text, Ms: timestamp})
 	}
 
 	return entries, lang, true, nil
