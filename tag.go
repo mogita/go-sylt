@@ -261,7 +261,7 @@ func normalizeFrames(body []byte, version byte, unsync, truncated bool) (frames 
 			content, contentErr := withoutExtra(format, data, version)
 			extra := data[:len(data)-len(content)]
 			decoded, plain := removeUnsync(content)
-			if contentErr != nil || format&frameFlagDataLength != 0 && !hasDataLength(extra, len(content)) && !hasDataLength(extra, len(decoded)) {
+			if contentErr != nil || len(extra) > 0 && !hasDataLength(extra, len(content)) && !hasDataLength(extra, len(decoded)) {
 				extra, content = nil, data
 				decoded, plain = removeUnsync(data)
 			}
@@ -283,13 +283,14 @@ func normalizeFrames(body []byte, version byte, unsync, truncated bool) (frames 
 	return frames, unclear, err
 }
 
-// looksPlain reports whether the frames have more good text as they are stored than after decoding, where followsSpec tells that the stored bytes can be a correctly encoded frame.
-func looksPlain(plain, decoded []byte, version byte, followsSpec bool) bool {
+// looksPlain reports whether the frames have more good text as they are stored than after decoding, and whether that is also true if empty lines count, where followsSpec tells that the stored bytes can be a correctly encoded frame.
+func looksPlain(plain, decoded []byte, version byte, followsSpec bool) (looks, withEmptyLines bool) {
 	more := func(emptyLines bool) bool {
 		return countGoodText(plain, version, followsSpec, emptyLines) > countGoodText(decoded, version, followsSpec, emptyLines)
 	}
-	// A wrong reading of correctly encoded lyrics can find a text where the correct one has an empty line.
-	return more(false) && (!followsSpec || version == 3 || more(true))
+	looks = more(false)
+	// In correctly encoded lyrics, a wrong reading can find a text where the correct one has an empty line.
+	return looks, looks && (!followsSpec || more(true))
 }
 
 // countGoodText returns the number of SYLT entries that are in the order of time, in all frames whose entries end exactly at the end of the frame, plus the number of other frames that isPlainBigEndian accepts.
@@ -327,7 +328,7 @@ type timeOrder struct {
 }
 
 func (o *timeOrder) add(ms uint32) {
-	if ms >= o.last && ms < 0xE0000000 { // a wrong reading takes the start of a text after an added zero as a time
+	if ms >= o.last && ms < 0x20000000 { // a wrong reading takes the start of a text after an added zero as a time
 		o.forward++
 	} else {
 		o.backward++

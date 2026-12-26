@@ -16,20 +16,20 @@ type flaggedFrames struct {
 	ownFlag    bool   // the mark is in the frame and not only in the tag
 }
 
-// tagEvidence counts the parts of a tag that are certainly not encoded, and those that are encoded.
+// tagEvidence counts the parts of a tag that prove that they are not encoded, and those that prove that they are.
 type tagEvidence struct {
 	plain, encoded int
 }
 
 // unclearText is a text of a flagged frame for which neither reading is certain.
 type unclearText struct {
-	id, name        string // the name is the id and the description of the frame, if that is clear
-	used, other     string
-	frame           []byte // in the reading that is used
-	descriptionOnly bool   // the text after the description is the same in both readings
+	id, name    string // the name is the id and the description of the frame, if that is clear
+	used, other string
+	frame       []byte // in the reading that is used
+	description bool   // it is the description of the frame, or the file name in GEOB
 }
 
-// chooseReadings replaces the flagged frames that were never encoded with their plain reading, and returns the texts for which that is unclear. The evidence is separate for frames with and without their own flag, because different programs can have written them.
+// chooseReadings replaces the flagged frames that were never encoded with their plain reading, and returns the texts for which that is unclear, with separate evidence for frames with and without their own flag, because different programs can have written them.
 func chooseReadings(frames []byte, flagged []flaggedFrames, version byte, evidence map[bool]tagEvidence) (chosen []byte, unclear []unclearText) {
 	pairs := make([]twoReadings, len(flagged))
 	for i, part := range flagged {
@@ -41,9 +41,10 @@ func chooseReadings(frames []byte, flagged []flaggedFrames, version byte, eviden
 	pos := 0
 	for i, part := range flagged {
 		pair := pairs[i]
-		usePlain, certain := pair.choose(looksPlain(part.plain, frames[part.start:part.end], version, pair.followsSpec), evidence[part.ownFlag])
-		if !certain && !pair.sameTexts() {
-			unclear = append(unclear, pair.unclearText(usePlain))
+		looks, withEmptyLines := looksPlain(part.plain, frames[part.start:part.end], version, pair.followsSpec)
+		usePlain, certain := pair.choose(looks, withEmptyLines, evidence[part.ownFlag])
+		if !certain {
+			unclear = append(unclear, pair.unclearTexts(usePlain)...)
 		}
 		if usePlain {
 			chosen = append(append(chosen, frames[pos:part.start]...), part.plain...)
@@ -72,24 +73,29 @@ func (r twoReadings) better() (plain, decoded bool) {
 	return plain, decoded
 }
 
-// evidence tells what the frame proves for the others, where a frame that can be a correctly encoded one never proves the opposite.
+// evidence tells what the frame proves for the others: it is encoded if the plain reading is impossible, and never encoded if that reading is better and has bytes that the encoding in the specification does not produce.
 func (r twoReadings) evidence() (e tagEvidence) {
-	if plain, decoded := r.better(); decoded {
+	switch plain, decoded := r.better(); {
+	case decoded && r.plain.state == textImpossible:
 		e.encoded = 1
-	} else if plain && !r.followsSpec {
+	case plain && !r.followsSpec:
 		e.plain = 1
 	}
 	return e
 }
 
-// choose returns whether to use the plain reading, where looksPlain decides if nothing else does, and also if a frame follows the specification but its decoded texts are damaged.
-func (r twoReadings) choose(looksPlain bool, all tagEvidence) (usePlain, certain bool) {
+// choose returns whether to use the plain reading, which needs a proof to be certain if it is not what looksPlain tells.
+func (r twoReadings) choose(looksPlain, withEmptyLines bool, all tagEvidence) (usePlain, certain bool) {
 	own := r.evidence()
 	othersPlain := all.plain > own.plain && all.encoded == 0
 	othersEncoded := all.encoded > 0 && all.plain == own.plain
 	switch plain, decoded := r.better(); {
-	case decoded, othersEncoded:
+	case plain && looksPlain && othersEncoded: // two programs can have written the tag
+		return true, false
+	case othersEncoded:
 		return false, true
+	case decoded:
+		return false, !looksPlain || r.plain.state == textImpossible
 	case plain && r.followsSpec:
 		usePlain = looksPlain || othersPlain
 		return usePlain, usePlain
@@ -98,35 +104,38 @@ func (r twoReadings) choose(looksPlain bool, all tagEvidence) (usePlain, certain
 	case othersPlain && !r.followsSpec:
 		return true, true
 	}
-	return looksPlain, r.decoded.state == textImpossible
+	return withEmptyLines, r.decoded.state == textImpossible
 }
 
-func (r twoReadings) sameTexts() bool {
-	return r.plain.description == r.decoded.description && r.plain.text == r.decoded.text
-}
+// unclearTexts returns the texts that differ, which are the description and the first difference in the other texts.
+func (r twoReadings) unclearTexts(usePlain bool) (unclear []unclearText) {
+	add := func(plain, decoded, name string, description bool) {
+		if plain == decoded {
+			return
+		}
+		u := unclearText{id: r.id, name: name, frame: r.decodedFrame, description: description}
+		u.other, u.used = aroundDifference(plain, decoded)
+		if usePlain {
+			u.used, u.other, u.frame = u.other, u.used, r.plainFrame
+		}
+		unclear = append(unclear, u)
+	}
+	first := "the description of "
+	if r.id == "GEOB" {
+		first = "the file name of "
+	}
+	add(r.plain.description, r.decoded.description, first+r.id, true)
 
-func (r twoReadings) unclearText(usePlain bool) unclearText {
-	u := unclearText{id: r.id, name: r.id, frame: r.decodedFrame, descriptionOnly: r.plain.text == r.decoded.text}
+	name := r.id
 	if description := []rune(r.plain.description); len(description) > 0 && r.plain.description == r.decoded.description {
 		cut := ""
 		if len(description) > shownText {
 			description, cut = description[:shownText], "..."
 		}
-		u.name = fmt.Sprintf("%s %q", r.id, string(description)+cut)
+		name = fmt.Sprintf("%s %q", r.id, string(description)+cut)
 	}
-	plain, decoded := r.plain.text, r.decoded.text
-	if u.descriptionOnly {
-		plain, decoded = r.plain.description, r.decoded.description
-		u.name = "the description of " + r.id
-		if r.id == "GEOB" {
-			u.name = "the file name of GEOB"
-		}
-	}
-	u.other, u.used = aroundDifference(plain, decoded)
-	if usePlain {
-		u.used, u.other, u.frame = u.other, u.used, r.plainFrame
-	}
-	return u
+	add(r.plain.text, r.decoded.text, name, false)
+	return unclear
 }
 
 // compareReadings compares the first frame that differs between two readings of the same frames.
@@ -143,11 +152,23 @@ func compareReadings(plain, decoded []byte, version byte) (r twoReadings) {
 	}
 	r.followsSpec = canFollowSpec(r.plainFrame[id3HeaderSize:])
 
-	r.plain, r.decoded = readFrameTexts(r.plainFrame, version), readFrameTexts(r.decodedFrame, version)
-	content, _ := frameData(r.plainFrame, version)
-	extra := r.plainFrame[id3HeaderSize : len(r.plainFrame)-len(content)]
-	plainLength := hasDataLength(extra, len(content))
-	decodedLength := hasDataLength(extra, len(content)+len(r.decodedFrame)-len(r.plainFrame))
+	var plainLength, decodedLength, noLength bool
+	if content, err := frameData(r.plainFrame, version); err == nil {
+		extra := r.plainFrame[id3HeaderSize : len(r.plainFrame)-len(content)]
+		plainLength = hasDataLength(extra, len(content))
+		decodedLength = hasDataLength(extra, len(content)+len(r.decodedFrame)-len(r.plainFrame))
+		noLength = len(extra) >= 4 && !plainLength && !decodedLength
+	}
+	read := func(frame []byte) frameTexts {
+		data, _ := frameData(frame, version)
+		if string(frame[:4]) == "SYLT" {
+			data, _ = syltData(frame, version)
+		} else if noLength {
+			data = frame[id3HeaderSize:] // the flag for the data length is wrong
+		}
+		return readFrameTexts(string(frame[:4]), data)
+	}
+	r.plain, r.decoded = read(r.plainFrame), read(r.decodedFrame)
 	switch {
 	case decodedLength:
 		r.plain.state, r.decoded.state = textImpossible, textValid
@@ -206,13 +227,9 @@ type frameTexts struct {
 	backward    int  // how many times of the lyrics are lower than the one before
 }
 
-func readFrameTexts(frame []byte, version byte) frameTexts {
-	id := string(frame[:4])
-	data, err := frameData(frame, version)
-	if id == "SYLT" {
-		data, err = syltData(frame, version)
-	}
-	if err != nil || len(data) == 0 || data[0] > encodingUTF8 {
+// readFrameTexts reads the content of a frame with this id.
+func readFrameTexts(id string, data []byte) frameTexts {
+	if len(data) == 0 || data[0] > encodingUTF8 {
 		return frameTexts{state: textImpossible}
 	}
 	r := textReader{encoding: data[0], rest: data[1:]}
@@ -275,8 +292,8 @@ func checkCharacters(text string) textState {
 		switch {
 		case c == 0xFF00 || c == 0xFFFE || c == 0xFFFF:
 			return textImpossible // these characters do not exist
-		case c == utf8.RuneError, last == 0xFE && c>>8 == 0xFF:
-			state = textDoubtful // half a character, or a BOM that is read one byte too early
+		case last == 0xFE && c>>8 == 0xFF:
+			state = textDoubtful // a BOM that is read one byte too early
 		}
 		last = c
 	}
@@ -335,6 +352,7 @@ func (r *textReader) next(terminated bool) {
 	r.rest = r.rest[end:]
 	if r.encoding != encodingUTF16BOM && r.encoding != encodingUTF16BE {
 		text, _ := decodeText(data, r.encoding)
+		r.need(utf8.ValidString(text), textDoubtful)
 		r.texts = append(r.texts, text)
 		return
 	}
@@ -359,6 +377,10 @@ func (r *textReader) next(terminated bool) {
 		data = data[:last]
 	}
 	text, _ := decodeUTF16(data, order)
+	if strings.ContainsRune(text, utf8.RuneError) {
+		_, err := decodeUTF16Lyrics(data, order)
+		r.need(err == nil, textDoubtful) // half a character, and not a real U+FFFD
+	}
 	r.texts = append(r.texts, text)
 }
 
@@ -396,11 +418,12 @@ func (r *textReader) entries(data []byte) (backward int) {
 			return
 		}
 		lines++
+		r.need(!strings.ContainsRune(entry.Text, utf8.RuneError), textDoubtful)
 		time := entry.lrcTime()
 		if data[4] != timestampFormatMilliseconds {
 			time = fmt.Sprintf("[%d]", entry.Ms) // the number of an MPEG frame
 		}
-		b.WriteString(time + entry.Text + "\n")
+		b.WriteString(time + strings.ReplaceAll(entry.Text, "\n", " ") + "\n")
 	})
 	if !complete {
 		complete = visitEntries(bytes.TrimSuffix(data, []byte{0}), func(LyricEntry) {})

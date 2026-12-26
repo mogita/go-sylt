@@ -25,7 +25,7 @@ func findLyrics(mp3File, lang string, msg *messages) (langs []string, found map[
 
 	unclear := map[string]*unclearText{}
 	for i, text := range tag.unclear {
-		if text.id == "SYLT" && !text.descriptionOnly {
+		if text.id == "SYLT" && !text.description {
 			unclear[string(text.frame)] = &tag.unclear[i]
 		}
 	}
