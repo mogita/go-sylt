@@ -156,7 +156,7 @@ func (t *id3Tag) removeLyrics(id, lang string) (removed [][]byte) {
 		}
 	}
 	t.frames = frames
-	t.unclear = slices.DeleteFunc(t.unclear, func(text unclearText) bool { return text.id == id && gone[string(text.frame)] })
+	t.unclear = slices.DeleteFunc(t.unclear, func(text unclearText) bool { return gone[string(text.frame)] })
 	return removed
 }
 
@@ -257,13 +257,18 @@ func normalizeFrames(body []byte, version byte, unsync, truncated bool) (frames 
 			ownFlag := format&frameFlagUnsync != 0
 			// A data length indicator holds the decoded size, so it stays correct.
 			format &^= frameFlagUnsync
-			decoded, plain := removeUnsync(data)
+			content, contentErr := withoutExtra(format, data, version)
+			if contentErr != nil {
+				content = data
+			}
+			extra := data[:len(data)-len(content)] // TagLib# adds it after the encoding, and otherwise it has no 0xFF
+			decoded, plain := removeUnsync(content)
 			if plain {
 				evidence[ownFlag] = tagEvidence{plain: evidence[ownFlag].plain + 1}
 			}
-			if len(decoded) < len(data) {
+			if len(decoded) < len(content) {
 				start := len(frames)
-				frames = appendFrame(frames, version, header[:4], status, format, decoded)
+				frames = appendFrame(frames, version, header[:4], status, format, bytes.Join([][]byte{extra, decoded}, nil))
 				flagged = append(flagged, flaggedFrames{start, len(frames), appendFrame(nil, version, header[:4], status, format, data), ownFlag})
 				continue
 			}
@@ -286,25 +291,40 @@ func countGoodText(frames []byte, version byte, followsSpec bool) int {
 			}
 			continue
 		}
+		var times timeOrder
 		entries, _, complete, err := readSYLTFrame(frame, version)
-		if data, dataErr := frameData(frame, version); dataErr == nil {
-			if err != nil && !followsSpec { // chords, for example
-				entries, complete = anyEntries(data)
-				entries = withoutEmpty(entries)
-			} else if err == nil && followsSpec && version == 4 {
-				entries, complete = anyEntries(data) // a wrong reading can find a text where the correct one has none
+		// Chords and the like count only if the frame cannot be a correctly encoded one, and lines without a text only if it can.
+		if data, dataErr := frameData(frame, version); dataErr == nil && (!followsSpec || err == nil && version == 4) {
+			complete, _ = visitEntries(data, func(entry LyricEntry) {
+				if followsSpec || entry.Text != "" {
+					times.add(entry.Ms)
+				}
+			})
+		} else {
+			for _, entry := range entries {
+				times.add(entry.Ms)
 			}
 		}
-		if !complete {
-			continue
-		}
-		for i, entry := range entries {
-			if i == 0 || entry.Ms >= entries[i-1].Ms {
-				count++
-			}
+		if complete {
+			count += times.forward
 		}
 	}
 	return count
+}
+
+// timeOrder counts the times that are not lower than the one before, and those that are.
+type timeOrder struct {
+	forward, backward int
+	last              uint32
+}
+
+func (o *timeOrder) add(ms uint32) {
+	if ms >= o.last {
+		o.forward++
+	} else {
+		o.backward++
+	}
+	o.last = ms
 }
 
 // isPlainBigEndian reports whether the texts in a frame are UTF-16 with a big-endian BOM and cannot be unsynchronised.
@@ -323,12 +343,13 @@ func isPlainBigEndian(frame []byte, version byte, followsSpec bool) bool {
 	if len(text) < 4 || !bytes.HasPrefix(text, []byte("\xfe\xff\x00")) || text[3] == 0 || text[3] >= 0xF8 {
 		return false
 	}
-	// TagLib# also adds 0x00 before other characters. That makes the length of a single text odd. In other frames, a second Latin letter must follow.
+	// TagLib# adds 0x00 before more characters, so a single text must have an even length, and a second Latin letter must follow in frames that do not start with T.
 	id := string(frame[:4])
-	if id[0] == 'T' && id != "TXXX" || version == 4 && !followsSpec && (isTextFrame(id) || id == "USER") {
+	if id[0] == 'T' && id != "TXXX" {
 		return len(text)%2 == 0
 	}
-	return len(text) > 4 && text[4] == 0
+	oneText := version == 4 && !followsSpec && (isTextFrame(id) || id == "USER")
+	return len(text) > 4 && text[4] == 0 && (!oneText || len(text)%2 == 0)
 }
 
 // nextFrame returns the first frame of frames, or nil if there is none, and the frames after it. The frames must come from normalizeFrames.

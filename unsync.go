@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"cmp"
 	"encoding/binary"
 	"fmt"
 	"slices"
@@ -64,6 +63,7 @@ type twoReadings struct {
 	plainFrame, decodedFrame []byte
 	plain, decoded           frameTexts
 	followsSpec              bool // the stored bytes can be the result of the encoding in the specification
+	plainLength              bool // the data length indicator is the size of the stored bytes
 }
 
 // better tells which reading has clearly better texts, where small defects count less if the stored bytes support the flag.
@@ -89,13 +89,13 @@ func (r twoReadings) choose(looksPlain bool, all tagEvidence) (usePlain, certain
 	othersPlain := all.plain > own.plain && all.encoded == 0
 	othersEncoded := all.encoded > 0 && all.plain == own.plain
 	switch plain, decoded := r.better(); {
-	case decoded, othersEncoded && (r.followsSpec || !plain):
+	case decoded, othersEncoded:
 		return false, true
 	case plain && r.followsSpec:
 		usePlain = looksPlain || othersPlain
 		return usePlain, usePlain
 	case plain:
-		return true, looksPlain || othersPlain || r.decoded.state == textImpossible
+		return true, looksPlain || othersPlain || r.plainLength
 	case othersPlain && !r.followsSpec:
 		return true, true
 	}
@@ -142,12 +142,12 @@ func compareReadings(plain, decoded []byte, version byte) (r twoReadings) {
 	case decodedLength:
 		r.plain.state, r.decoded.state = textImpossible, textValid
 	case plainLength && !r.followsSpec:
-		r.plain.state, r.decoded.state = textValid, textImpossible
+		r.plain.state, r.decoded.state, r.plainLength = textValid, textImpossible, true
 	case r.plain.image && !r.decoded.image:
 		r.decoded.state = textImpossible
 	case r.decoded.image && !r.plain.image:
 		r.plain.state = textImpossible
-	case r.decoded.inOrder && !r.plain.inOrder:
+	case r.decoded.state != textImpossible && r.decoded.backward < r.plain.backward:
 		r.plain.state = max(r.plain.state, textDoubtful)
 	}
 	return r
@@ -169,10 +169,17 @@ func matchDataLength(frame []byte, version byte, added int) (plain, decoded bool
 	if err != nil || frame[9]&frameFlagDataLength == 0 {
 		return false, false
 	}
-	indicator := frame[len(frame)-len(data)-4:]
-	number := int(binary.BigEndian.Uint32(indicator)) // TagLib# writes a plain number
-	synchsafe, ok := decodeSynchsafe(indicator)
-	matches := func(size int) bool { return number == size || ok && int(synchsafe) == size }
+	extra := frame[id3HeaderSize : len(frame)-len(data)]
+	matches := func(size int) bool {
+		// TagLib# writes a plain number, and writes it in front of the group byte.
+		for _, indicator := range [][]byte{extra[:4], extra[len(extra)-4:]} {
+			synchsafe, ok := decodeSynchsafe(indicator)
+			if int(binary.BigEndian.Uint32(indicator)) == size || ok && int(synchsafe) == size {
+				return true
+			}
+		}
+		return false
+	}
 	return matches(len(data)), matches(len(data) + added)
 }
 
@@ -192,7 +199,7 @@ type frameTexts struct {
 	text        string // the other texts, one per line
 	state       textState
 	image       bool // a cover starts like a known image format
-	inOrder     bool // the times of the lyrics, including those without a text, are in order
+	backward    int  // how many times of the lyrics are lower than the one before
 }
 
 func readFrameTexts(frame []byte, version byte) frameTexts {
@@ -224,12 +231,13 @@ func readFrameTexts(frame []byte, version byte) frameTexts {
 		result.image = isImage(r.rest)
 	case id == "GEOB":
 		r.skip(bytes.IndexByte(r.rest, 0) + 1) // MIME type
+		r.order = bomByteOrder(r.rest)         // also counts if the file name is empty
 		r.next(true)
 		r.next(true)
 	case id == "SYLT":
 		r.skip(5) // language, format of the times and content type
 		r.next(true)
-		result.inOrder = r.entries(data)
+		result.backward = r.entries(data)
 	case id == "USER":
 		described = false
 		r.skip(3) // language
@@ -240,7 +248,7 @@ func readFrameTexts(frame []byte, version byte) frameTexts {
 	default:
 		return frameTexts{state: textImpossible}
 	}
-	if described && len(r.texts) > 0 {
+	if described {
 		result.description, r.texts = r.texts[0], r.texts[1:]
 	}
 	result.text = strings.TrimRight(strings.Join(r.texts, "\n"), "\n")
@@ -260,7 +268,7 @@ func checkCharacters(text string) textState {
 		switch {
 		case c == 0xFF00 || c == 0xFFFE || c == 0xFFFF:
 			return textImpossible // these characters do not exist
-		case c == utf8.RuneError, last == 0xFE && c > 0xFF00 && c < 0xFFFE:
+		case c == utf8.RuneError, last == 0xFE && c>>8 == 0xFF:
 			state = textDoubtful // half a character, or a BOM that is read one byte too early
 		}
 		last = c
@@ -351,7 +359,7 @@ func (r *textReader) values() {
 		}
 		r.next(false)
 	}
-	r.end()
+	r.need(len(r.rest)%len(getTextTerminator(r.encoding)) == 0, textStrayZero)
 }
 
 // url checks the URL at the end of the frame, which some writers store as UTF-16.
@@ -364,41 +372,30 @@ func (r *textReader) url() {
 	r.need(!bytes.ContainsFunc(url, func(c rune) bool { return c < ' ' }), textImpossible)
 }
 
-// end checks that only zeros follow.
-func (r *textReader) end() {
-	r.need(len(bytes.Trim(r.rest, "\x00")) == 0, textImpossible)
-	r.need(len(r.rest)%len(getTextTerminator(r.encoding)) == 0, textStrayZero)
-}
-
-// anyEntries is parseSYLT for every content type and time format, because they all have the same structure, and also returns the entries without a text.
-func anyEntries(data []byte) (entries []LyricEntry, complete bool) {
-	if len(data) < 7 {
-		return nil, false
-	}
-	data = slices.Clone(data)
-	data[4], data[5] = timestampFormatMilliseconds, contentTypeLyrics
-	entries, _, complete, err := parseAllEntries(data)
-	return entries, err == nil && complete
-}
-
-// entries reads the lines of a SYLT frame with the given data, and reports whether their times are in order.
-func (r *textReader) entries(data []byte) (inOrder bool) {
-	if r.state == textImpossible {
-		return false
-	}
-	entries, complete := anyEntries(data)
+// entries reads the lines of a SYLT frame with the given data, and returns how many times are lower than the one before.
+func (r *textReader) entries(data []byte) (backward int) {
+	var b strings.Builder
+	var times timeOrder
+	lines := 0
+	complete, _ := visitEntries(data, func(entry LyricEntry) {
+		times.add(entry.Ms)
+		if entry.Text == "" || lines == maxTexts {
+			return
+		}
+		lines++
+		time := entry.lrcTime()
+		if data[4] != timestampFormatMilliseconds {
+			time = fmt.Sprintf("[%d]", entry.Ms) // the number of an MPEG frame
+		}
+		b.WriteString(time + entry.Text + "\n")
+	})
 	if !complete {
-		_, complete = anyEntries(bytes.TrimSuffix(data, []byte{0}))
+		complete, _ = visitEntries(bytes.TrimSuffix(data, []byte{0}), func(LyricEntry) {})
 		r.need(complete, textDoubtful)
 		r.need(false, textStrayZero)
 	}
-	lines := withoutEmpty(slices.Clone(entries))
-	var b strings.Builder
-	for _, entry := range lines[:min(len(lines), maxTexts)] {
-		b.WriteString(entry.lrcTime() + entry.Text + "\n")
-	}
 	r.texts = append(r.texts, b.String())
-	return slices.IsSortedFunc(entries, func(a, b LyricEntry) int { return cmp.Compare(a.Ms, b.Ms) })
+	return times.backward
 }
 
 const (

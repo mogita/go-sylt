@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"os"
 	"regexp"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -382,22 +381,11 @@ func parseSYLTFrame(frameData []byte) ([]LyricEntry, string, error) {
 
 // parseSYLT is parseSYLTFrame and also reports whether the last entry ends exactly at the end of the data. If it does not, the data is damaged, or has a wrong size.
 func parseSYLT(frameData []byte) (entries []LyricEntry, lang string, complete bool, err error) {
-	entries, lang, complete, err = parseAllEntries(frameData)
-	return withoutEmpty(entries), lang, complete, err
-}
-
-func withoutEmpty(entries []LyricEntry) []LyricEntry {
-	return slices.DeleteFunc(entries, func(entry LyricEntry) bool { return entry.Text == "" })
-}
-
-// parseAllEntries is parseSYLT and also returns the entries without a text.
-func parseAllEntries(frameData []byte) (entries []LyricEntry, lang string, complete bool, err error) {
 	if len(frameData) < 7 {
 		return nil, "", false, fmt.Errorf("SYLT frame too short")
 	}
 
 	// Parse header
-	encoding := frameData[0]
 	lang = string(frameData[1:4])
 	timestampFormat := frameData[4]
 	if timestampFormat != timestampFormatMilliseconds {
@@ -409,12 +397,30 @@ func parseAllEntries(frameData []byte) (entries []LyricEntry, lang string, compl
 		return nil, lang, false, contentTypeError(contentType)
 	}
 
+	complete, err = visitEntries(frameData, func(entry LyricEntry) {
+		if entry.Text != "" {
+			entries = append(entries, entry)
+		}
+	})
+	if err != nil {
+		return nil, "", false, err
+	}
+	return entries, lang, complete, nil
+}
+
+// visitEntries calls visit for each entry of a SYLT frame, also for those without a text, no matter what its content type and time format are, because the structure is always the same.
+func visitEntries(frameData []byte, visit func(LyricEntry)) (complete bool, err error) {
+	if len(frameData) < 7 {
+		return false, fmt.Errorf("SYLT frame too short")
+	}
+	encoding := frameData[0]
+
 	// Skip content descriptor based on encoding
 	pos := 6
 	terminator := getTextTerminator(encoding)
 	start, pos := findTerminator(frameData, pos, terminator)
 	if start == len(frameData) {
-		return nil, "", false, fmt.Errorf("invalid SYLT frame: no descriptor terminator")
+		return false, fmt.Errorf("invalid SYLT frame: no descriptor terminator")
 	}
 
 	// Parse synchronized text entries
@@ -428,21 +434,21 @@ func parseAllEntries(frameData []byte) (entries []LyricEntry, lang string, compl
 		// Read text based on encoding
 		text, newPos, err := readEncodedText(frameData, pos, textEncoding)
 		if err != nil {
-			return entries, lang, false, nil
+			return false, nil
 		}
 		pos = newPos
 
 		// Read 4-byte timestamp
 		if pos+4 > len(frameData) {
-			return entries, lang, false, nil
+			return false, nil
 		}
 		timestamp := binary.BigEndian.Uint32(frameData[pos : pos+4])
 		pos += 4
 
-		entries = append(entries, LyricEntry{Text: text, Ms: timestamp})
+		visit(LyricEntry{Text: text, Ms: timestamp})
 	}
 
-	return entries, lang, true, nil
+	return true, nil
 }
 
 // getTextTerminator returns the terminator bytes for the given encoding
