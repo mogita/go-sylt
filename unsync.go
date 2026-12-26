@@ -94,6 +94,8 @@ func (r twoReadings) choose(looksPlain, withEmptyLines bool, all tagEvidence) (u
 		return true, false
 	case othersEncoded:
 		return false, true
+	case looksPlain && othersPlain:
+		return true, true
 	case decoded:
 		return false, !looksPlain || r.plain.state == textImpossible
 	case plain && r.followsSpec:
@@ -152,19 +154,19 @@ func compareReadings(plain, decoded []byte, version byte) (r twoReadings) {
 	}
 	r.followsSpec = canFollowSpec(r.plainFrame[id3HeaderSize:])
 
-	var plainLength, decodedLength, noLength bool
+	var plainLength, decodedLength, noExtra bool
 	if content, err := frameData(r.plainFrame, version); err == nil {
 		extra := r.plainFrame[id3HeaderSize : len(r.plainFrame)-len(content)]
 		plainLength = hasDataLength(extra, len(content))
 		decodedLength = hasDataLength(extra, len(content)+len(r.decodedFrame)-len(r.plainFrame))
-		noLength = len(extra) >= 4 && !plainLength && !decodedLength
+		noExtra = !plainLength && startsContent(extra)
 	}
 	read := func(frame []byte) frameTexts {
 		data, _ := frameData(frame, version)
-		if string(frame[:4]) == "SYLT" {
+		if noExtra {
+			data = frame[id3HeaderSize:]
+		} else if string(frame[:4]) == "SYLT" {
 			data, _ = syltData(frame, version)
-		} else if noLength {
-			data = frame[id3HeaderSize:] // the flag for the data length is wrong
 		}
 		return readFrameTexts(string(frame[:4]), data)
 	}
@@ -194,9 +196,17 @@ func canFollowSpec(b []byte) bool {
 	return true
 }
 
+// startsContent reports whether the bytes that the format flags promise in front of the content are already a part of it, because a real group byte is 0x80 or more and a real data length starts like a number.
+func startsContent(extra []byte) bool {
+	if len(extra) == 1 {
+		return extra[0] <= encodingUTF8
+	}
+	return len(extra) > 1 && (extra[0] != 0 || extra[1] >= ' ')
+}
+
 // hasDataLength reports whether the bytes in front of the content of a frame have a data length indicator with this size, which TagLib# writes as a plain number and in front of the group byte.
 func hasDataLength(extra []byte, size int) bool {
-	if len(extra) < 4 {
+	if len(extra) < 4 || size == 0 {
 		return false
 	}
 	for _, indicator := range [][]byte{extra[:4], extra[len(extra)-4:]} {
@@ -412,13 +422,16 @@ func (r *textReader) entries(data []byte) (backward int) {
 	var b strings.Builder
 	var times timeOrder
 	lines := 0
+	hasReplacement := slices.ContainsFunc([]string{"\xff\xfd", "\xfd\xff", "\uFFFD"}, func(c string) bool {
+		return bytes.Contains(data, []byte(c)) // a U+FFFD that is stored like this is no damage
+	})
 	complete := visitEntries(data, func(entry LyricEntry) {
 		times.add(entry.Ms)
 		if entry.Text == "" || lines == maxTexts {
 			return
 		}
 		lines++
-		r.need(!strings.ContainsRune(entry.Text, utf8.RuneError), textDoubtful)
+		r.need(hasReplacement || !strings.ContainsRune(entry.Text, utf8.RuneError), textDoubtful)
 		time := entry.lrcTime()
 		if data[4] != timestampFormatMilliseconds {
 			time = fmt.Sprintf("[%d]", entry.Ms) // the number of an MPEG frame
