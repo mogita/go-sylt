@@ -257,12 +257,14 @@ func normalizeFrames(body []byte, version byte, unsync, truncated bool) (frames 
 			ownFlag := format&frameFlagUnsync != 0
 			// A data length indicator holds the decoded size, so it stays correct.
 			format &^= frameFlagUnsync
+			// TagLib# adds the group byte and the data length after the encoding.
 			content, contentErr := withoutExtra(format, data, version)
-			if contentErr != nil {
-				content = data
-			}
-			extra := data[:len(data)-len(content)] // TagLib# adds it after the encoding, and otherwise it has no 0xFF
+			extra := data[:len(data)-len(content)]
 			decoded, plain := removeUnsync(content)
+			if contentErr != nil || format&frameFlagDataLength != 0 && !hasDataLength(extra, len(content)) && !hasDataLength(extra, len(decoded)) {
+				extra, content = nil, data
+				decoded, plain = removeUnsync(data)
+			}
 			if plain {
 				evidence[ownFlag] = tagEvidence{plain: evidence[ownFlag].plain + 1}
 			}
@@ -281,8 +283,17 @@ func normalizeFrames(body []byte, version byte, unsync, truncated bool) (frames 
 	return frames, unclear, err
 }
 
-// countGoodText returns the number of SYLT entries that are in the order of time, in all frames whose entries end exactly at the end of the frame, plus the number of other frames that isPlainBigEndian accepts, where followsSpec tells that the stored bytes can be a correctly encoded frame. Wrongly decoded frames have fewer of them.
-func countGoodText(frames []byte, version byte, followsSpec bool) int {
+// looksPlain reports whether the frames have more good text as they are stored than after decoding, where followsSpec tells that the stored bytes can be a correctly encoded frame.
+func looksPlain(plain, decoded []byte, version byte, followsSpec bool) bool {
+	more := func(emptyLines bool) bool {
+		return countGoodText(plain, version, followsSpec, emptyLines) > countGoodText(decoded, version, followsSpec, emptyLines)
+	}
+	// A wrong reading of correctly encoded lyrics can find a text where the correct one has an empty line.
+	return more(false) && (!followsSpec || version == 3 || more(true))
+}
+
+// countGoodText returns the number of SYLT entries that are in the order of time, in all frames whose entries end exactly at the end of the frame, plus the number of other frames that isPlainBigEndian accepts.
+func countGoodText(frames []byte, version byte, followsSpec, emptyLines bool) int {
 	count := 0
 	for frame, rest := nextFrame(frames, version); frame != nil; frame, rest = nextFrame(rest, version) {
 		if string(frame[:4]) != "SYLT" {
@@ -291,20 +302,17 @@ func countGoodText(frames []byte, version byte, followsSpec bool) int {
 			}
 			continue
 		}
+		// Chords and the like count only if the frame cannot be a correctly encoded one.
+		data, err := syltData(frame, version)
+		if _, lyricsErr := checkLyricsHeader(data); err != nil || lyricsErr != nil && followsSpec {
+			continue
+		}
 		var times timeOrder
-		entries, _, complete, err := readSYLTFrame(frame, version)
-		// Chords and the like count only if the frame cannot be a correctly encoded one, and lines without a text only if it can.
-		if data, dataErr := frameData(frame, version); dataErr == nil && (!followsSpec || err == nil && version == 4) {
-			complete, _ = visitEntries(data, func(entry LyricEntry) {
-				if followsSpec || entry.Text != "" {
-					times.add(entry.Ms)
-				}
-			})
-		} else {
-			for _, entry := range entries {
+		complete := visitEntries(data, func(entry LyricEntry) {
+			if entry.Text != "" || emptyLines {
 				times.add(entry.Ms)
 			}
-		}
+		})
 		if complete {
 			count += times.forward
 		}
@@ -319,7 +327,7 @@ type timeOrder struct {
 }
 
 func (o *timeOrder) add(ms uint32) {
-	if ms >= o.last {
+	if ms >= o.last && ms < 0xE0000000 { // a wrong reading takes the start of a text after an added zero as a time
 		o.forward++
 	} else {
 		o.backward++

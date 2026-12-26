@@ -41,8 +41,7 @@ func chooseReadings(frames []byte, flagged []flaggedFrames, version byte, eviden
 	pos := 0
 	for i, part := range flagged {
 		pair := pairs[i]
-		looksPlain := countGoodText(part.plain, version, pair.followsSpec) > countGoodText(frames[part.start:part.end], version, pair.followsSpec)
-		usePlain, certain := pair.choose(looksPlain, evidence[part.ownFlag])
+		usePlain, certain := pair.choose(looksPlain(part.plain, frames[part.start:part.end], version, pair.followsSpec), evidence[part.ownFlag])
 		if !certain && !pair.sameTexts() {
 			unclear = append(unclear, pair.unclearText(usePlain))
 		}
@@ -108,12 +107,20 @@ func (r twoReadings) sameTexts() bool {
 
 func (r twoReadings) unclearText(usePlain bool) unclearText {
 	u := unclearText{id: r.id, name: r.id, frame: r.decodedFrame, descriptionOnly: r.plain.text == r.decoded.text}
-	if description := r.plain.description; description != "" && description == r.decoded.description {
-		u.name = fmt.Sprintf("%s %.40q", r.id, description)
+	if description := []rune(r.plain.description); len(description) > 0 && r.plain.description == r.decoded.description {
+		cut := ""
+		if len(description) > shownText {
+			description, cut = description[:shownText], "..."
+		}
+		u.name = fmt.Sprintf("%s %q", r.id, string(description)+cut)
 	}
 	plain, decoded := r.plain.text, r.decoded.text
 	if u.descriptionOnly {
 		plain, decoded = r.plain.description, r.decoded.description
+		u.name = "the description of " + r.id
+		if r.id == "GEOB" {
+			u.name = "the file name of GEOB"
+		}
 	}
 	u.other, u.used = aroundDifference(plain, decoded)
 	if usePlain {
@@ -137,7 +144,10 @@ func compareReadings(plain, decoded []byte, version byte) (r twoReadings) {
 	r.followsSpec = canFollowSpec(r.plainFrame[id3HeaderSize:])
 
 	r.plain, r.decoded = readFrameTexts(r.plainFrame, version), readFrameTexts(r.decodedFrame, version)
-	plainLength, decodedLength := matchDataLength(r.plainFrame, version, len(r.decodedFrame)-len(r.plainFrame))
+	content, _ := frameData(r.plainFrame, version)
+	extra := r.plainFrame[id3HeaderSize : len(r.plainFrame)-len(content)]
+	plainLength := hasDataLength(extra, len(content))
+	decodedLength := hasDataLength(extra, len(content)+len(r.decodedFrame)-len(r.plainFrame))
 	switch {
 	case decodedLength:
 		r.plain.state, r.decoded.state = textImpossible, textValid
@@ -147,7 +157,7 @@ func compareReadings(plain, decoded []byte, version byte) (r twoReadings) {
 		r.decoded.state = textImpossible
 	case r.decoded.image && !r.plain.image:
 		r.plain.state = textImpossible
-	case r.decoded.state != textImpossible && r.decoded.backward < r.plain.backward:
+	case r.decoded.state == textValid && r.decoded.backward < r.plain.backward:
 		r.plain.state = max(r.plain.state, textDoubtful)
 	}
 	return r
@@ -163,24 +173,18 @@ func canFollowSpec(b []byte) bool {
 	return true
 }
 
-// matchDataLength reports whether the data length indicator of a frame is the size of its content as it is stored, and the size after decoding, which changes it by added bytes.
-func matchDataLength(frame []byte, version byte, added int) (plain, decoded bool) {
-	data, err := frameData(frame, version)
-	if err != nil || frame[9]&frameFlagDataLength == 0 {
-		return false, false
-	}
-	extra := frame[id3HeaderSize : len(frame)-len(data)]
-	matches := func(size int) bool {
-		// TagLib# writes a plain number, and writes it in front of the group byte.
-		for _, indicator := range [][]byte{extra[:4], extra[len(extra)-4:]} {
-			synchsafe, ok := decodeSynchsafe(indicator)
-			if int(binary.BigEndian.Uint32(indicator)) == size || ok && int(synchsafe) == size {
-				return true
-			}
-		}
+// hasDataLength reports whether the bytes in front of the content of a frame have a data length indicator with this size, which TagLib# writes as a plain number and in front of the group byte.
+func hasDataLength(extra []byte, size int) bool {
+	if len(extra) < 4 {
 		return false
 	}
-	return matches(len(data)), matches(len(data) + added)
+	for _, indicator := range [][]byte{extra[:4], extra[len(extra)-4:]} {
+		synchsafe, ok := decodeSynchsafe(indicator)
+		if int(binary.BigEndian.Uint32(indicator)) == size || ok && int(synchsafe) == size {
+			return true
+		}
+	}
+	return false
 }
 
 // textState grades a reading of a frame.
@@ -203,40 +207,43 @@ type frameTexts struct {
 }
 
 func readFrameTexts(frame []byte, version byte) frameTexts {
+	id := string(frame[:4])
 	data, err := frameData(frame, version)
+	if id == "SYLT" {
+		data, err = syltData(frame, version)
+	}
 	if err != nil || len(data) == 0 || data[0] > encodingUTF8 {
 		return frameTexts{state: textImpossible}
 	}
 	r := textReader{encoding: data[0], rest: data[1:]}
 	var result frameTexts
 	described := true
-	switch id := string(frame[:4]); {
+	switch {
 	case id == "COMM", id == "USLT":
 		r.skip(3) // language
-		r.next(true)
+		r.first()
 		r.values()
 	case id == "TXXX":
-		r.next(true)
+		r.first()
 		r.values()
 	case id == "WXXX":
-		r.next(true)
+		r.first()
 		r.url()
 	case id == "APIC":
 		linked := bytes.HasPrefix(r.rest, []byte("-->\x00"))
 		r.skip(bytes.IndexByte(r.rest, 0) + 2) // MIME type and picture type
-		r.next(true)
+		r.first()
 		if linked {
 			r.url()
 		}
 		result.image = isImage(r.rest)
 	case id == "GEOB":
 		r.skip(bytes.IndexByte(r.rest, 0) + 1) // MIME type
-		r.order = bomByteOrder(r.rest)         // also counts if the file name is empty
-		r.next(true)
+		r.first()
 		r.next(true)
 	case id == "SYLT":
 		r.skip(5) // language, format of the times and content type
-		r.next(true)
+		r.first()
 		result.backward = r.entries(data)
 	case id == "USER":
 		described = false
@@ -314,6 +321,12 @@ func (r *textReader) skip(n int) {
 	r.rest = r.rest[min(n, len(r.rest)):]
 }
 
+// first reads the description or the file name in front of the other texts, which gives them its byte order even if it is empty.
+func (r *textReader) first() {
+	r.order = bomByteOrder(r.rest)
+	r.next(true)
+}
+
 // next reads the next text, which must have a terminator or can end with the frame.
 func (r *textReader) next(terminated bool) {
 	start, end := findTerminator(r.rest, 0, getTextTerminator(r.encoding))
@@ -377,7 +390,7 @@ func (r *textReader) entries(data []byte) (backward int) {
 	var b strings.Builder
 	var times timeOrder
 	lines := 0
-	complete, _ := visitEntries(data, func(entry LyricEntry) {
+	complete := visitEntries(data, func(entry LyricEntry) {
 		times.add(entry.Ms)
 		if entry.Text == "" || lines == maxTexts {
 			return
@@ -390,7 +403,7 @@ func (r *textReader) entries(data []byte) (backward int) {
 		b.WriteString(time + entry.Text + "\n")
 	})
 	if !complete {
-		complete, _ = visitEntries(bytes.TrimSuffix(data, []byte{0}), func(LyricEntry) {})
+		complete = visitEntries(bytes.TrimSuffix(data, []byte{0}), func(LyricEntry) {})
 		r.need(complete, textDoubtful)
 		r.need(false, textStrayZero)
 	}

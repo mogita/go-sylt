@@ -435,6 +435,7 @@ func TestProcessFiles_RejectsBadTag(t *testing.T) {
 		{"truncated frame header", makeTag(4, 0, title+"TPE1\x00\x00"), "invalid ID3 frame"},
 		{"frame after padding", makeTag(4, 0, title+strings.Repeat("\x00", 20)+title), "invalid ID3 frame"},
 		{"stray data without padding", makeTag(4, 0, title+"\x00\x00junk"+strings.Repeat("\x00", 20)), "invalid ID3 frame"},
+		{"stray data between v2.3 frames with the unsynchronisation flag", makeTag(3, 0x80, title+title+strings.Repeat("junk", 3)+title), "invalid ID3 frame"},
 		{"v2.3 extended header larger than tag", makeTag(3, 0x40, "\x00\x00\x01\x00\x00\x00"+title), "invalid ID3 extended header size"},
 		{"v2.4 extended header size is not synchsafe", makeTag(4, 0x40, "\x00\x00\x00\x86\x01\x00"+title), "invalid ID3 extended header size"},
 		{"truncated extended header", makeTag(4, 0x40, "\x00\x00"), "extended header is truncated"},
@@ -489,7 +490,7 @@ func FuzzParseTag(f *testing.F) {
 	f.Add([]byte(makeTag(3, 0xC0, "\x00\x00\x00\x06\x00\x00\x00\x00\x00\x00"+title) + testAudio))
 	f.Add([]byte(makeTag(4, 0xD0, "\x00\x00\x00\x06\x01\x00"+title) + "3DI\x04\x00\x10\x00\x00\x00\x16" + testAudio))
 	f.Add([]byte(makeTag(4, 0, "tit2"+title[4:]+"junk")))
-	f.Add([]byte(makeTag(4, 0x80, "COMM\x00\x00\x00\x13\x00\x00\x01eng\xfe\xff\x00\x4e\x00\x00\xfe\xff\x00\x4e\xff\x00\x00"+testSYLTFrame+title)))
+	f.Add([]byte(makeTag(4, 0x80, "COMM\x00\x00\x00\x11\x00\x00\x01eng\xfe\xff\x00\x4e\x00\x00\xfe\xff\x00\x4e\xff\x00\x00"+testSYLTFrame+title)))
 	f.Add([]byte(makeTag(4, 0, "TALB\x00\x00\x00\xc8\x00\x02"+strings.Repeat("\xff\x00", 100)+title)))
 
 	f.Fuzz(func(t *testing.T, data []byte) {
