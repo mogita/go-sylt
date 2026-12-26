@@ -356,6 +356,9 @@ func addLyrics(path string, src io.Reader, entries []LyricEntry, opts options) (
 			opts.msg.warn("a SYLT frame with other content than lyrics (type 0x%02x) is replaced, because a tag can only have one in language %s", data[5], opts.lang)
 		}
 	}
+	for _, text := range tag.unclear {
+		opts.msg.warnUnclear(text)
+	}
 	newTag, err = tag.withSYLT(payload)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to build ID3 tag: %v", err)
@@ -378,30 +381,45 @@ func parseSYLTFrame(frameData []byte) ([]LyricEntry, string, error) {
 
 // parseSYLT is parseSYLTFrame and also reports whether the last entry ends exactly at the end of the data. If it does not, the data is damaged, or has a wrong size.
 func parseSYLT(frameData []byte) (entries []LyricEntry, lang string, complete bool, err error) {
+	lang, err = checkLyricsHeader(frameData)
+	if err != nil {
+		return nil, lang, false, err
+	}
+	complete = visitEntries(frameData, func(entry LyricEntry) {
+		if entry.Text != "" {
+			entries = append(entries, entry)
+		}
+	})
+	return entries, lang, complete, nil
+}
+
+// checkLyricsHeader returns the language of SYLT frame data, or an error if the data in front of the first entry is not that of lyrics with times in milliseconds.
+func checkLyricsHeader(frameData []byte) (lang string, err error) {
 	if len(frameData) < 7 {
-		return nil, "", false, fmt.Errorf("SYLT frame too short")
+		return "", fmt.Errorf("SYLT frame too short")
 	}
-
-	// Parse header
-	encoding := frameData[0]
 	lang = string(frameData[1:4])
-	timestampFormat := frameData[4]
-	if timestampFormat != timestampFormatMilliseconds {
-		return nil, lang, false, fmt.Errorf("unsupported timestamp format: 0x%02x", timestampFormat)
+	if timestampFormat := frameData[4]; timestampFormat != timestampFormatMilliseconds {
+		return lang, fmt.Errorf("unsupported timestamp format: 0x%02x", timestampFormat)
 	}
+	if contentType := frameData[5]; contentType != contentTypeLyrics {
+		return lang, contentTypeError(contentType)
+	}
+	if start, _ := findTerminator(frameData, 6, getTextTerminator(frameData[0])); start == len(frameData) {
+		return "", fmt.Errorf("invalid SYLT frame: no descriptor terminator")
+	}
+	return lang, nil
+}
 
-	contentType := frameData[5]
-	if contentType != contentTypeLyrics {
-		return nil, lang, false, contentTypeError(contentType)
+// visitEntries calls visit for each entry of a SYLT frame, also for those without a text, no matter what its content type and time format are, because the structure is always the same.
+func visitEntries(frameData []byte, visit func(LyricEntry)) (complete bool) {
+	if len(frameData) < 7 {
+		return false
 	}
+	encoding := frameData[0]
 
 	// Skip content descriptor based on encoding
-	pos := 6
-	terminator := getTextTerminator(encoding)
-	start, pos := findTerminator(frameData, pos, terminator)
-	if start == len(frameData) {
-		return nil, "", false, fmt.Errorf("invalid SYLT frame: no descriptor terminator")
-	}
+	_, pos := findTerminator(frameData, 6, getTextTerminator(encoding))
 
 	// Parse synchronized text entries
 	for pos < len(frameData) {
@@ -414,23 +432,21 @@ func parseSYLT(frameData []byte) (entries []LyricEntry, lang string, complete bo
 		// Read text based on encoding
 		text, newPos, err := readEncodedText(frameData, pos, textEncoding)
 		if err != nil {
-			return entries, lang, false, nil
+			return false
 		}
 		pos = newPos
 
 		// Read 4-byte timestamp
 		if pos+4 > len(frameData) {
-			return entries, lang, false, nil
+			return false
 		}
 		timestamp := binary.BigEndian.Uint32(frameData[pos : pos+4])
 		pos += 4
 
-		if text != "" {
-			entries = append(entries, LyricEntry{Text: text, Ms: timestamp})
-		}
+		visit(LyricEntry{Text: text, Ms: timestamp})
 	}
 
-	return entries, lang, true, nil
+	return true
 }
 
 // getTextTerminator returns the terminator bytes for the given encoding
@@ -549,11 +565,11 @@ func noFrameError(mp3File string, unreadable bool) error {
 	return fmt.Errorf("%w in %s", errNoLyrics, inputName(mp3File))
 }
 
-// readSYLTFrames returns all SYLT frames in the MP3 file and the version of the tag, as far as it can read a damaged tag.
-func readSYLTFrames(mp3File string, msg *messages) (sylt [][]byte, version byte, err error) {
+// readSYLTFrames returns all SYLT frames in the MP3 file and the tag that they are from, as far as it can read a damaged tag.
+func readSYLTFrames(mp3File string, msg *messages) (sylt [][]byte, tag id3Tag, err error) {
 	f, err := openInput("MP3 file", mp3File)
 	if err != nil {
-		return nil, 0, err
+		return nil, tag, err
 	}
 	defer func() { _ = f.Close() }()
 	warnInterrupted(mp3File, msg)
@@ -561,7 +577,7 @@ func readSYLTFrames(mp3File string, msg *messages) (sylt [][]byte, version byte,
 	tag, audio, damage := parseTag(f)
 	if damage == nil {
 		if err := checkAudio(inputName(mp3File), tag, audio); err != nil {
-			return nil, 0, err
+			return nil, tag, err
 		}
 	}
 	for frame, rest := nextFrame(tag.frames, tag.version); frame != nil; frame, rest = nextFrame(rest, tag.version) {
@@ -570,28 +586,33 @@ func readSYLTFrames(mp3File string, msg *messages) (sylt [][]byte, version byte,
 		}
 	}
 	if len(sylt) == 0 && damage != nil {
-		return nil, 0, fmt.Errorf("failed to read ID3 tag: %v", damage)
+		return nil, tag, fmt.Errorf("failed to read ID3 tag: %v", damage)
 	}
 	if len(sylt) == 0 {
-		return nil, 0, noFrameError(mp3File, false)
+		return nil, tag, noFrameError(mp3File, false)
 	}
 	if damage != nil {
 		msg.leaveOut("the ID3 tag is damaged, so lyrics can be missing or wrong: %v", damage)
 	}
-	return sylt, tag.version, nil
+	return sylt, tag, nil
 }
 
 // readSYLTFrame is parseSYLT for a whole frame from readSYLTFrames.
 func readSYLTFrame(frame []byte, version byte) (entries []LyricEntry, lang string, complete bool, err error) {
-	data, err := frameData(frame, version)
-	if err == nil {
-		entries, lang, complete, err = parseSYLT(data)
-	}
+	data, err := syltData(frame, version)
 	if err != nil {
-		// The format flags can be wrong. The checks in parseSYLTFrame make it unlikely that other data passes as lyrics.
-		if rawEntries, rawLang, rawComplete, rawErr := parseSYLT(frame[id3HeaderSize:]); rawErr == nil {
-			return rawEntries, rawLang, rawComplete, nil
+		return nil, "", false, err
+	}
+	return parseSYLT(data)
+}
+
+// syltData is frameData for a SYLT frame, or returns all of its data if only that has lyrics, because the format flags can be wrong.
+func syltData(frame []byte, version byte) ([]byte, error) {
+	data, err := frameData(frame, version)
+	if _, lyricsErr := checkLyricsHeader(data); lyricsErr != nil {
+		if _, rawErr := checkLyricsHeader(frame[id3HeaderSize:]); rawErr == nil {
+			return frame[id3HeaderSize:], nil
 		}
 	}
-	return entries, lang, complete, err
+	return data, err
 }
