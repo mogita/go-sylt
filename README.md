@@ -1,24 +1,35 @@
 <p align="center">
   <h3 align="center">GO SYLT</h3>
-  <p align="center">A pretty convenient CLI tool that reads and writes synced lyrics to MP3 files in SYLT (SYnchronized Lyrics/Text) format.</p>
+  <p align="center">A pretty convenient CLI tool that reads and writes synced lyrics (SYLT) in MP3 files.</p>
   <p align="center">
     <a href="/LICENSE"><img alt="Software License" src="https://img.shields.io/badge/license-MIT-brightgreen.svg?style=flat-square"></a>
-    <a href="https://goreportcard.com/report/github.com/mogita/go-sylt"><img alt="Go Report Card" src="https://goreportcard.com/badge/github.com/mogita/go-sylt?style=flat-square"></a>
     <a href="https://coveralls.io/github/mogita/go-sylt?branch=main"><img alt="Coverage Status" src="https://img.shields.io/coveralls/mogita/go-sylt/main.svg?style=flat-square"></a>
   </p>
 </p>
 
+`go-sylt` stores the lyrics inside the song, so they stay with it wherever it goes, and players can show each line at the right time.
+
 ## Features
 
-- Prints the synced lyrics of an MP3 file as LRC
-- Adds lyrics from LRC, SRT and WebVTT files, recognized by their content
+- Adds lyrics from LRC, SRT and WebVTT files
+- Prints the lyrics of a song as LRC
 - Handles one song, or a folder with many songs
-- Never changes the original song, unless you ask for it
+- Writes to a copy, unless you choose to update the song itself
 - Supports lyrics in several languages
-- Can also store plain lyrics (USLT) for players that ignore SYLT
-- Works in pipes and scripts, with clear exit codes
+- Works in pipes and scripts
 
 > Still, backing up originals is recommended.
+
+## Works with
+
+These apps read the synced lyrics that `go-sylt` writes:
+
+- [Navidrome](https://www.navidrome.org)
+- [Music Assistant](https://www.music-assistant.io)
+- [Kodi](https://kodi.tv) with the CU LRC Lyrics add-on
+- [Tauon](https://tauonmusicbox.rocks)
+
+For players that only show plain lyrics, add `--with-plain-text` to store both.
 
 ## Install
 
@@ -26,12 +37,6 @@ macOS or Linux with [Homebrew](https://brew.sh):
 
 ```bash
 brew install mogita/tap/go-sylt
-```
-
-Windows with winget:
-
-```powershell
-winget install mogita.go-sylt
 ```
 
 Windows with [Scoop](https://scoop.sh):
@@ -72,38 +77,34 @@ Binaries for Linux, macOS and Windows are on the [Releases](https://github.com/m
 ## Usage
 
 ```bash
-# Print the lyrics of a song
-go-sylt song.mp3
-
 # Add English lyrics to a copy of the song: "song - sylt.mp3"
 go-sylt --lang eng song.mp3 song.lrc
 
-# Add the lyrics to the song itself
-go-sylt -o song.mp3 --lang eng song.mp3 song.lrc
+# Print the lyrics of a song
+go-sylt "song - sylt.mp3"
 
-# Add lyrics to a copy of each song that has a lyrics file with the same name.
-# It asks before it writes. Add -r to include subfolders.
+# Add the lyrics to the song itself
+go-sylt --lang eng song.mp3 song.lrc -o song.mp3
+
+# Add lyrics to a copy of each song in a folder: a.mp3 gets a.lrc. It asks first.
 go-sylt --lang eng Album
 ```
 
-The [usage guide](USAGE.md) explains all options, pipes, exit codes and supported files. `go-sylt --help` shows a summary.
-
-> `go-sylt` supports ID3v2.3 and ID3v2.4 tags. Convert older tags first, for example with [Kid3](https://kid3.kde.org).
+The [usage guide](USAGE.md) explains all options, supported files, pipes and exit codes. `go-sylt --help` shows a summary.
 
 ## Credits
 
-- [github.com/bogem/id3v2/v2](https://github.com/bogem/id3v2) - checks the written tags in the tests
+- [github.com/bogem/id3v2/v2](https://github.com/bogem/id3v2) checks the written tags in the tests
 - Package repository hosting is graciously provided by [Cloudsmith](https://cloudsmith.com)
-
 
 ## Contributing
 
-Contributions are welcome! Should you find any issues or have any suggestions, kindly submit an issue or PR with the provided templates. Thank you!
+Contributions are welcome! If you find a problem or have a suggestion, please open an issue or a PR. Thank you!
 
 ## Development
 
 - Go 1.21 or above
-- [golangci-lint](https://golangci-lint.run/) for linting
+- [golangci-lint](https://golangci-lint.run/) v2 for linting
 
 ```bash
 # Run tests
@@ -115,7 +116,7 @@ golangci-lint run
 
 ## Releasing
 
-Visit the [Releases](https://github.com/mogita/go-sylt/releases) page, create a release on the `main` branch with a tag in the format of `vX.Y.Z` or `vX.Y.Z-rc1`. The workflow builds the binaries and publishes them to every package registry. Pre-releases only go to the Releases page.
+Visit the [Releases](https://github.com/mogita/go-sylt/releases) page, create a release on the `main` branch with a tag in the format of `vX.Y.Z` or `vX.Y.Z-rc1`. The workflow builds the binaries, publishes them to every package registry and opens a PR for winget. Pre-releases only go to the Releases page.
 
 The workflow needs two repository secrets: `PACKAGES_TOKEN`, a classic GitHub token with the `public_repo` scope, and `CLOUDSMITH_API_KEY`.
 
