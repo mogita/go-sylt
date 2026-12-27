@@ -14,22 +14,22 @@
 - Adds lyrics from LRC, SRT and WebVTT files
 - Prints the lyrics of a song as LRC
 - Handles one song, or a folder with many songs
-- Writes to a copy, unless you choose to update the song itself
+- Writes to a copy, or updates the song in place
 - Supports lyrics in several languages
 - Works in pipes and scripts
 
-> Still, backing up originals is recommended.
+> Backing up originals is recommended.
 
 ## Works with
 
-These apps read the synced lyrics that `go-sylt` writes:
+Apps that read and display the synced lyrics that `go-sylt` writes:
 
 - [Navidrome](https://www.navidrome.org)
 - [Music Assistant](https://www.music-assistant.io)
 - [Kodi](https://kodi.tv) with the CU LRC Lyrics add-on
 - [Tauon](https://tauonmusicbox.rocks)
 
-For players that only show plain lyrics, add `--with-plain-text` to store both.
+For players that only show plain lyrics, use `--with-plain-text`.
 
 ## Install
 
@@ -76,21 +76,21 @@ Binaries for Linux, macOS and Windows are on the [Releases](https://github.com/m
 
 ## Usage
 
+These are the basic commands. For all options, please read the [usage guide](USAGE.md) or run `go-sylt --help`.
+
 ```bash
-# Add English lyrics to a copy of the song: "song - sylt.mp3"
+# Add English lyrics to a song. This creates a new file with the lyrics: "song - sylt.mp3"
 go-sylt --lang eng song.mp3 song.lrc
 
-# Print the lyrics of a song
-go-sylt "song - sylt.mp3"
-
-# Add the lyrics to the song itself
+# Use -o to overwrite the original, or to choose the name of the new file
 go-sylt --lang eng song.mp3 song.lrc -o song.mp3
 
 # Add lyrics to a copy of each song in a folder: a.mp3 gets a.lrc. It asks first.
 go-sylt --lang eng Album
-```
 
-The [usage guide](USAGE.md) explains all options, supported files, pipes and exit codes. `go-sylt --help` shows a summary.
+# Print the lyrics of a song
+go-sylt "song - sylt.mp3"
+```
 
 ## Credits
 
