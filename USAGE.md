@@ -266,6 +266,7 @@ The same rule applies to all three formats: lyrics without a valid start time ar
 | With `--with-plain-text` | Also a USLT frame, UTF-16 with BOM | Also a USLT frame, UTF-8 |
 
 - Times are in milliseconds.
+- Each synced line except the first starts with a line break, as in the example of the ID3 standard. Without it, some players show all lines as one.
 - The tag version stays the same. A song without a tag gets an ID3v2.4 tag.
 
 ## Scripts and agents

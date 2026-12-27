@@ -140,8 +140,8 @@ func TestProcessFiles_RoundTripSYLT(t *testing.T) {
 
 	want := []LyricEntry{
 		{Text: "Hello", Ms: 1000},
-		{Text: "World", Ms: 2500},
-		{Text: "End", Ms: 10250},
+		{Text: "\nWorld", Ms: 2500},
+		{Text: "\nEnd", Ms: 10250},
 	}
 	if len(entries) != len(want) {
 		t.Fatalf("got %d entries, want %d", len(entries), len(want))
@@ -150,6 +150,10 @@ func TestProcessFiles_RoundTripSYLT(t *testing.T) {
 		if entries[i] != want[i] {
 			t.Errorf("entry[%d] = %+v, want %+v", i, entries[i], want[i])
 		}
+	}
+
+	if lrc, err := readLRC(outputPath, "", nil); err != nil || lrc != lrcContent+"\n" {
+		t.Errorf("readLRC() = %q, %v, want %q", lrc, err, lrcContent+"\n")
 	}
 }
 

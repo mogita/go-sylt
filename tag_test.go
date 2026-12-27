@@ -364,11 +364,11 @@ func TestProcessFiles_SYLTEncoding(t *testing.T) {
 	const (
 		lrc         = "[00:01.00]Café\n[00:02.00]你好\n[00:03.00]🎵"
 		utf8Payload = "\x03eng\x02\x01\x00" +
-			"Café\x00\x00\x00\x03\xe8" + "你好\x00\x00\x00\x07\xd0" + "🎵\x00\x00\x00\x0b\xb8"
+			"Café\x00\x00\x00\x03\xe8" + "\n你好\x00\x00\x00\x07\xd0" + "\n🎵\x00\x00\x00\x0b\xb8"
 		utf16Payload = "\x01eng\x02\x01\xff\xfe\x00\x00" +
 			"\xff\xfeC\x00a\x00f\x00\xe9\x00\x00\x00" + "\x00\x00\x03\xe8" +
-			"\xff\xfe\x60\x4f\x7d\x59\x00\x00" + "\x00\x00\x07\xd0" +
-			"\xff\xfe\x3c\xd8\xb5\xdf\x00\x00" + "\x00\x00\x0b\xb8"
+			"\xff\xfe\n\x00\x60\x4f\x7d\x59\x00\x00" + "\x00\x00\x07\xd0" +
+			"\xff\xfe\n\x00\x3c\xd8\xb5\xdf\x00\x00" + "\x00\x00\x0b\xb8"
 	)
 
 	tests := []struct {
@@ -407,7 +407,7 @@ func TestProcessFiles_SYLTEncoding(t *testing.T) {
 			if err != nil || lang != "eng" || len(entries) != 3 {
 				t.Fatalf("parseSYLTFrame = %+v, %q, %v", entries, lang, err)
 			}
-			if entries[0] != (LyricEntry{"Café", 1000}) || entries[1] != (LyricEntry{"你好", 2000}) {
+			if entries[0] != (LyricEntry{"Café", 1000}) || entries[1] != (LyricEntry{"\n你好", 2000}) {
 				t.Errorf("read back %+v", entries[:2])
 			}
 		})

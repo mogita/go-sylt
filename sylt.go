@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -206,6 +207,15 @@ func lrcMilliseconds(minutes, seconds, fraction string, offset int64) (ms uint32
 	return uint32(total), true
 }
 
+// markLines returns the entries with a line break before every line but the first, as in the example of the ID3 standard, because some players show entries without one as a single line.
+func markLines(entries []LyricEntry) []LyricEntry {
+	marked := slices.Clone(entries)
+	for i := 1; i < len(marked); i++ {
+		marked[i].Text = "\n" + marked[i].Text
+	}
+	return marked
+}
+
 // buildSYLT creates a SYLT frame payload with UTF-8 text, which only ID3v2.4 defines.
 func buildSYLT(entries []LyricEntry, lang string) []byte {
 	return buildSYLTEncoded(entries, lang, encodingUTF8)
@@ -343,9 +353,9 @@ func addLyrics(path string, src io.Reader, entries []LyricEntry, opts options) (
 	// Build SYLT payload
 	var payload []byte
 	if tag.version == 3 {
-		payload = buildSYLTEncoded(entries, opts.lang, encodingUTF16BOM)
+		payload = buildSYLTEncoded(markLines(entries), opts.lang, encodingUTF16BOM)
 	} else {
-		payload = buildSYLT(entries, opts.lang)
+		payload = buildSYLT(markLines(entries), opts.lang)
 	}
 	if opts.plainText {
 		tag.addUSLT(entries, opts.lang)
