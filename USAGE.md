@@ -201,6 +201,14 @@ stdout contains only results: lyrics, paths or the MP3. All messages go to stder
 
 The question before a folder run always appears on stderr, whatever the level.
 
+Some programs mark a tag as encoded (unsynchronised) without encoding it, so a few texts can be read in two ways. If the rest of the tag does not settle it, `go-sylt` prints one line with both readings and the one it uses:
+
+```
+Warning: TIT2 can be "N" or "一", using "N"
+```
+
+Check the new file, and correct the text with a tag editor if needed. To check before the song itself changes, write to a new file first. Reading prints the line only for the lyrics that it prints.
+
 ### Exit codes
 
 | Code | Meaning |
